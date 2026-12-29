@@ -1,0 +1,877 @@
+{
+  "title": "【一激重奏】Frontline《On The Frontline》",
+  "bpm": 123.05,
+  "key": "F major",
+  "barOffsetSec": 1.16,
+  "audio": {
+    "mix": "_work/source.wav",
+    "vocals": "_work/demucs/htdemucs_ft/source/vocals.wav",
+    "accompaniment": "_work/demucs/htdemucs_ft/source/no_vocals.wav"
+  },
+  "bars": [
+    {
+      "bar": 1,
+      "start": 1.16,
+      "end": 3.11,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0012
+    },
+    {
+      "bar": 2,
+      "start": 3.11,
+      "end": 5.06,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0152
+    },
+    {
+      "bar": 3,
+      "start": 5.06,
+      "end": 7.01,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0127
+    },
+    {
+      "bar": 4,
+      "start": 7.01,
+      "end": 8.96,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0162
+    },
+    {
+      "bar": 5,
+      "start": 8.96,
+      "end": 10.91,
+      "chord": "C F",
+      "lyric": "",
+      "vocalRms": 0.0088
+    },
+    {
+      "bar": 6,
+      "start": 10.91,
+      "end": 12.86,
+      "chord": "F",
+      "lyric": "",
+      "vocalRms": 0.0016
+    },
+    {
+      "bar": 7,
+      "start": 12.86,
+      "end": 14.81,
+      "chord": "F Dm",
+      "lyric": "",
+      "vocalRms": 0.0004
+    },
+    {
+      "bar": 8,
+      "start": 14.81,
+      "end": 16.76,
+      "chord": "Dm",
+      "lyric": "",
+      "vocalRms": 0
+    },
+    {
+      "bar": 9,
+      "start": 16.76,
+      "end": 18.71,
+      "chord": "Dm Bb",
+      "lyric": "",
+      "vocalRms": 0
+    },
+    {
+      "bar": 10,
+      "start": 18.71,
+      "end": 20.66,
+      "chord": "Bb",
+      "lyric": "",
+      "vocalRms": 0
+    },
+    {
+      "bar": 11,
+      "start": 20.66,
+      "end": 22.61,
+      "chord": "Bb F",
+      "lyric": "",
+      "vocalRms": 0
+    },
+    {
+      "bar": 12,
+      "start": 22.61,
+      "end": 24.56,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0006
+    },
+    {
+      "bar": 13,
+      "start": 24.56,
+      "end": 26.51,
+      "chord": "F",
+      "lyric": "到處無笑容，沉",
+      "vocalRms": 0.042
+    },
+    {
+      "bar": 14,
+      "start": 26.51,
+      "end": 28.46,
+      "chord": "F",
+      "lyric": "醉每天工作，",
+      "vocalRms": 0.0687
+    },
+    {
+      "bar": 15,
+      "start": 28.46,
+      "end": 30.41,
+      "chord": "F Dm",
+      "lyric": "懶理誰有情，不",
+      "vocalRms": 0.0589
+    },
+    {
+      "bar": 16,
+      "start": 30.41,
+      "end": 32.36,
+      "chord": "Dm",
+      "lyric": "相信真愛。",
+      "vocalRms": 0.0719
+    },
+    {
+      "bar": 17,
+      "start": 32.36,
+      "end": 34.31,
+      "chord": "Dm Bb",
+      "lyric": "心仍然，很茫然，",
+      "vocalRms": 0.0642
+    },
+    {
+      "bar": 18,
+      "start": 34.31,
+      "end": 36.26,
+      "chord": "Bb",
+      "lyric": "縱有旁人伴身",
+      "vocalRms": 0.0603
+    },
+    {
+      "bar": 19,
+      "start": 36.26,
+      "end": 38.21,
+      "chord": "Bb F",
+      "lyric": "邊，也寂寞!",
+      "vocalRms": 0.0785
+    },
+    {
+      "bar": 20,
+      "start": 38.21,
+      "end": 40.16,
+      "chord": "F C",
+      "lyric": "",
+      "vocalRms": 0.0313
+    },
+    {
+      "bar": 21,
+      "start": 40.16,
+      "end": 42.11,
+      "chord": "C F",
+      "lyric": "世界仍有情，神",
+      "vocalRms": 0.0792
+    },
+    {
+      "bar": 22,
+      "start": 42.11,
+      "end": 44.06,
+      "chord": "F",
+      "lyric": "每天的工作。",
+      "vocalRms": 0.0686
+    },
+    {
+      "bar": 23,
+      "start": 44.06,
+      "end": 46.01,
+      "chord": "F Dm",
+      "lyric": "信靠神永恆，心",
+      "vocalRms": 0.072
+    },
+    {
+      "bar": 24,
+      "start": 46.01,
+      "end": 47.96,
+      "chord": "Dm",
+      "lyric": "裡熱得火燙。",
+      "vocalRms": 0.0939
+    },
+    {
+      "bar": 25,
+      "start": 47.96,
+      "end": 49.91,
+      "chord": "Dm Bb",
+      "lyric": "心全然，不會變，",
+      "vocalRms": 0.0793
+    },
+    {
+      "bar": 26,
+      "start": 49.91,
+      "end": 51.86,
+      "chord": "Bb",
+      "lyric": "盼與你同步共闖，",
+      "vocalRms": 0.0653
+    },
+    {
+      "bar": 27,
+      "start": 51.86,
+      "end": 53.81,
+      "chord": "Bb C",
+      "lyric": "不膽喪！",
+      "vocalRms": 0.1094
+    },
+    {
+      "bar": 28,
+      "start": 53.81,
+      "end": 55.76,
+      "chord": "C",
+      "lyric": "Praise the Lord，",
+      "vocalRms": 0.0653
+    },
+    {
+      "bar": 29,
+      "start": 55.76,
+      "end": 57.71,
+      "chord": "C Bb",
+      "lyric": "到處聽見讚美",
+      "vocalRms": 0.0581
+    },
+    {
+      "bar": 30,
+      "start": 57.71,
+      "end": 59.66,
+      "chord": "Bb",
+      "lyric": "頌讚聲不斷，To the World，",
+      "vocalRms": 0.0761
+    },
+    {
+      "bar": 31,
+      "start": 59.66,
+      "end": 61.61,
+      "chord": "Bb Am",
+      "lyric": "世界滿載和諧充",
+      "vocalRms": 0.0848
+    },
+    {
+      "bar": 32,
+      "start": 61.61,
+      "end": 63.56,
+      "chord": "Dm F",
+      "lyric": "滿活出真愛，",
+      "vocalRms": 0.0896
+    },
+    {
+      "bar": 33,
+      "start": 63.56,
+      "end": 65.51,
+      "chord": "F C",
+      "lyric": "與你決意，全憑",
+      "vocalRms": 0.0802
+    },
+    {
+      "bar": 34,
+      "start": 65.51,
+      "end": 67.46,
+      "chord": "Gm",
+      "lyric": "創造神永踏前",
+      "vocalRms": 0.1227
+    },
+    {
+      "bar": 35,
+      "start": 67.46,
+      "end": 69.41,
+      "chord": "C",
+      "lyric": "方，不需沮喪！",
+      "vocalRms": 0.1258
+    },
+    {
+      "bar": 36,
+      "start": 69.41,
+      "end": 71.36,
+      "chord": "C",
+      "lyric": "Wo hooo",
+      "vocalRms": 0.1006
+    },
+    {
+      "bar": 37,
+      "start": 71.36,
+      "end": 73.31,
+      "chord": "F",
+      "lyric": " on the Frontline",
+      "vocalRms": 0.1347
+    },
+    {
+      "bar": 38,
+      "start": 73.31,
+      "end": 75.26,
+      "chord": "F C",
+      "lyric": "無懼幻",
+      "vocalRms": 0.1107
+    },
+    {
+      "bar": 39,
+      "start": 75.26,
+      "end": 77.21,
+      "chord": "C Dm",
+      "lyric": "變天氣，前路共",
+      "vocalRms": 0.1256
+    },
+    {
+      "bar": 40,
+      "start": 77.21,
+      "end": 79.16,
+      "chord": "Dm Am",
+      "lyric": "你不需再退避，",
+      "vocalRms": 0.1081
+    },
+    {
+      "bar": 41,
+      "start": 79.16,
+      "end": 81.11,
+      "chord": "C Bb",
+      "lyric": "碰到",
+      "vocalRms": 0.0994
+    },
+    {
+      "bar": 42,
+      "start": 81.11,
+      "end": 83.06,
+      "chord": "Gm C",
+      "lyric": "挫折不會倦疲，Hoo ",
+      "vocalRms": 0.1147
+    },
+    {
+      "bar": 43,
+      "start": 83.06,
+      "end": 85.01,
+      "chord": "C F",
+      "lyric": "on the Frontline",
+      "vocalRms": 0.1274
+    },
+    {
+      "bar": 44,
+      "start": 85.01,
+      "end": 86.96,
+      "chord": "F C",
+      "lyric": "傳揚十x",
+      "vocalRms": 0.0817
+    },
+    {
+      "bar": 45,
+      "start": 86.96,
+      "end": 88.91,
+      "chord": "C Dm",
+      "lyric": "架真理，全憑上",
+      "vocalRms": 0.0845
+    },
+    {
+      "bar": 46,
+      "start": 88.91,
+      "end": 90.86,
+      "chord": "Dm C",
+      "lyric": "帝終找到自己，",
+      "vocalRms": 0.0895
+    },
+    {
+      "bar": 47,
+      "start": 90.86,
+      "end": 92.81,
+      "chord": "C Bb",
+      "lyric": "天",
+      "vocalRms": 0.093
+    },
+    {
+      "bar": 48,
+      "start": 92.81,
+      "end": 94.76,
+      "chord": "Bb Am",
+      "lyric": "天都充滿傳奇，傾",
+      "vocalRms": 0.1008
+    },
+    {
+      "bar": 49,
+      "start": 94.76,
+      "end": 96.71,
+      "chord": "Dm Gm",
+      "lyric": "出一生再共你，",
+      "vocalRms": 0.1099
+    },
+    {
+      "bar": 50,
+      "start": 96.71,
+      "end": 98.66,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.1317
+    },
+    {
+      "bar": 51,
+      "start": 98.66,
+      "end": 100.61,
+      "chord": "C",
+      "lyric": "On the Frontline",
+      "vocalRms": 0.0883
+    },
+    {
+      "bar": 52,
+      "start": 100.61,
+      "end": 102.56,
+      "chord": "Am F",
+      "lyric": "",
+      "vocalRms": 0.0772
+    },
+    {
+      "bar": 53,
+      "start": 102.56,
+      "end": 104.51,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0101
+    },
+    {
+      "bar": 54,
+      "start": 104.51,
+      "end": 106.46,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0012
+    },
+    {
+      "bar": 55,
+      "start": 106.46,
+      "end": 108.41,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0023
+    },
+    {
+      "bar": 56,
+      "start": 108.41,
+      "end": 110.36,
+      "chord": "F",
+      "lyric": "",
+      "vocalRms": 0.0492
+    },
+    {
+      "bar": 57,
+      "start": 110.36,
+      "end": 112.31,
+      "chord": "F",
+      "lyric": "",
+      "vocalRms": 0.0827
+    },
+    {
+      "bar": 58,
+      "start": 112.31,
+      "end": 114.26,
+      "chord": "Dm",
+      "lyric": "",
+      "vocalRms": 0.0557
+    },
+    {
+      "bar": 59,
+      "start": 114.26,
+      "end": 116.21,
+      "chord": "Dm",
+      "lyric": "",
+      "vocalRms": 0.0966
+    },
+    {
+      "bar": 60,
+      "start": 116.21,
+      "end": 118.16,
+      "chord": "Bb",
+      "lyric": "",
+      "vocalRms": 0.0748
+    },
+    {
+      "bar": 61,
+      "start": 118.16,
+      "end": 120.11,
+      "chord": "Bb",
+      "lyric": "",
+      "vocalRms": 0.0681
+    },
+    {
+      "bar": 62,
+      "start": 120.11,
+      "end": 122.06,
+      "chord": "F C",
+      "lyric": "",
+      "vocalRms": 0.1022
+    },
+    {
+      "bar": 63,
+      "start": 122.06,
+      "end": 124.01,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0578
+    },
+    {
+      "bar": 64,
+      "start": 124.01,
+      "end": 125.96,
+      "chord": "Gm Bb",
+      "lyric": "",
+      "vocalRms": 0.0776
+    },
+    {
+      "bar": 65,
+      "start": 125.96,
+      "end": 127.91,
+      "chord": "Bb",
+      "lyric": "",
+      "vocalRms": 0.0904
+    },
+    {
+      "bar": 66,
+      "start": 127.91,
+      "end": 129.86,
+      "chord": "F Am",
+      "lyric": "",
+      "vocalRms": 0.1002
+    },
+    {
+      "bar": 67,
+      "start": 129.86,
+      "end": 131.81,
+      "chord": "F Am",
+      "lyric": "",
+      "vocalRms": 0.0996
+    },
+    {
+      "bar": 68,
+      "start": 131.81,
+      "end": 133.76,
+      "chord": "C Gm",
+      "lyric": "",
+      "vocalRms": 0.0864
+    },
+    {
+      "bar": 69,
+      "start": 133.76,
+      "end": 135.71,
+      "chord": "C Gm",
+      "lyric": "",
+      "vocalRms": 0.1342
+    },
+    {
+      "bar": 70,
+      "start": 135.71,
+      "end": 137.66,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.1252
+    },
+    {
+      "bar": 71,
+      "start": 137.66,
+      "end": 139.61,
+      "chord": "C F",
+      "lyric": "",
+      "vocalRms": 0.0931
+    },
+    {
+      "bar": 72,
+      "start": 139.61,
+      "end": 141.56,
+      "chord": "F",
+      "lyric": "",
+      "vocalRms": 0.1547
+    },
+    {
+      "bar": 73,
+      "start": 141.56,
+      "end": 143.51,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0957
+    },
+    {
+      "bar": 74,
+      "start": 143.51,
+      "end": 145.46,
+      "chord": "Dm",
+      "lyric": "",
+      "vocalRms": 0.1171
+    },
+    {
+      "bar": 75,
+      "start": 145.46,
+      "end": 147.41,
+      "chord": "Am",
+      "lyric": "",
+      "vocalRms": 0.1338
+    },
+    {
+      "bar": 76,
+      "start": 147.41,
+      "end": 149.36,
+      "chord": "Gm Bb",
+      "lyric": "",
+      "vocalRms": 0.0573
+    },
+    {
+      "bar": 77,
+      "start": 149.36,
+      "end": 151.31,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.1235
+    },
+    {
+      "bar": 78,
+      "start": 151.31,
+      "end": 153.26,
+      "chord": "F",
+      "lyric": "",
+      "vocalRms": 0.1283
+    },
+    {
+      "bar": 79,
+      "start": 153.26,
+      "end": 155.21,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0837
+    },
+    {
+      "bar": 80,
+      "start": 155.21,
+      "end": 157.16,
+      "chord": "Dm",
+      "lyric": "",
+      "vocalRms": 0.0794
+    },
+    {
+      "bar": 81,
+      "start": 157.16,
+      "end": 159.11,
+      "chord": "Am C",
+      "lyric": "Wohooo on the Frontline",
+      "vocalRms": 0.0964
+    },
+    {
+      "bar": 82,
+      "start": 159.11,
+      "end": 161.06,
+      "chord": "Gm Bb",
+      "lyric": "",
+      "vocalRms": 0.0994
+    },
+    {
+      "bar": 83,
+      "start": 161.06,
+      "end": 163.01,
+      "chord": "Am F",
+      "lyric": "",
+      "vocalRms": 0.0882
+    },
+    {
+      "bar": 84,
+      "start": 163.01,
+      "end": 164.96,
+      "chord": "Gm",
+      "lyric": "",
+      "vocalRms": 0.1244
+    },
+    {
+      "bar": 85,
+      "start": 164.96,
+      "end": 166.91,
+      "chord": "C",
+      "lyric": "無懼幻變天氣，前路共你不需再退避，",
+      "vocalRms": 0.1361
+    },
+    {
+      "bar": 86,
+      "start": 166.91,
+      "end": 168.86,
+      "chord": "C Gm",
+      "lyric": "",
+      "vocalRms": 0.0897
+    },
+    {
+      "bar": 87,
+      "start": 168.86,
+      "end": 170.81,
+      "chord": "C F",
+      "lyric": "",
+      "vocalRms": 0.1669
+    },
+    {
+      "bar": 88,
+      "start": 170.81,
+      "end": 172.76,
+      "chord": "C Am",
+      "lyric": "",
+      "vocalRms": 0.093
+    },
+    {
+      "bar": 89,
+      "start": 172.76,
+      "end": 174.71,
+      "chord": "Gm Dm",
+      "lyric": "碰到挫折總有力氣，",
+      "vocalRms": 0.1125
+    },
+    {
+      "bar": 90,
+      "start": 174.71,
+      "end": 176.66,
+      "chord": "Am C",
+      "lyric": "",
+      "vocalRms": 0.1274
+    },
+    {
+      "bar": 91,
+      "start": 176.66,
+      "end": 178.61,
+      "chord": "Bb",
+      "lyric": "",
+      "vocalRms": 0.0467
+    },
+    {
+      "bar": 92,
+      "start": 178.61,
+      "end": 180.56,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.1423
+    },
+    {
+      "bar": 93,
+      "start": 180.56,
+      "end": 182.51,
+      "chord": "F",
+      "lyric": "Hoo on the Frontline",
+      "vocalRms": 0.1214
+    },
+    {
+      "bar": 94,
+      "start": 182.51,
+      "end": 184.46,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0826
+    },
+    {
+      "bar": 95,
+      "start": 184.46,
+      "end": 186.41,
+      "chord": "Dm",
+      "lyric": "",
+      "vocalRms": 0.0778
+    },
+    {
+      "bar": 96,
+      "start": 186.41,
+      "end": 188.36,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0959
+    },
+    {
+      "bar": 97,
+      "start": 188.36,
+      "end": 190.31,
+      "chord": "Bb",
+      "lyric": "傳揚十架真理，全憑上帝終找到自己，",
+      "vocalRms": 0.0894
+    },
+    {
+      "bar": 98,
+      "start": 190.31,
+      "end": 192.26,
+      "chord": "Am Dm",
+      "lyric": "",
+      "vocalRms": 0.0871
+    },
+    {
+      "bar": 99,
+      "start": 192.26,
+      "end": 194.21,
+      "chord": "Gm C",
+      "lyric": "",
+      "vocalRms": 0.1308
+    },
+    {
+      "bar": 100,
+      "start": 194.21,
+      "end": 196.16,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.1201
+    },
+    {
+      "bar": 101,
+      "start": 196.16,
+      "end": 198.11,
+      "chord": "C Am",
+      "lyric": "天天都充滿傳奇，傾出一生再共你，",
+      "vocalRms": 0.0855
+    },
+    {
+      "bar": 102,
+      "start": 198.11,
+      "end": 200.06,
+      "chord": "Dm",
+      "lyric": "",
+      "vocalRms": 0.0488
+    },
+    {
+      "bar": 103,
+      "start": 200.06,
+      "end": 202.01,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0627
+    },
+    {
+      "bar": 104,
+      "start": 202.01,
+      "end": 203.96,
+      "chord": "Bb",
+      "lyric": "",
+      "vocalRms": 0.0115
+    },
+    {
+      "bar": 105,
+      "start": 203.96,
+      "end": 205.91,
+      "chord": "Am F",
+      "lyric": "",
+      "vocalRms": 0
+    },
+    {
+      "bar": 106,
+      "start": 205.91,
+      "end": 207.86,
+      "chord": "C",
+      "lyric": "",
+      "vocalRms": 0.0001
+    },
+    {
+      "bar": 107,
+      "start": 207.86,
+      "end": 209.81,
+      "chord": "Dm Bb",
+      "lyric": "",
+      "vocalRms": 0.0868
+    },
+    {
+      "bar": 108,
+      "start": 209.81,
+      "end": 211.76,
+      "chord": "F Bb",
+      "lyric": "On the Frontline",
+      "vocalRms": 0.0411
+    }
+  ]
+}

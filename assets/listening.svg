@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="earGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="noteGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark app badge -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bg)" stroke="#334155" stroke-width="4"/>
+
+  <!-- Subtle glowing aura -->
+  <circle cx="118" cy="128" r="76" fill="#34d399" opacity="0.06"/>
+
+  <!-- Stylized ear (outer + inner contour) -->
+  <path
+    d="M112 72
+       C80 72 60 95 60 124
+       C60 144 70 156 76 168
+       C81 178 82 192 98 192
+       C112 192 120 182 122 170"
+    fill="none"
+    stroke="url(#earGrad)"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M106 96
+       C90 96 82 108 82 122
+       C82 135 90 142 96 150
+       C101 156 100 165 94 168"
+    fill="none"
+    stroke="url(#earGrad)"
+    stroke-width="8"
+    stroke-linecap="round"
+    opacity="0.75"
+  />
+
+  <!-- Soundwave arcs -->
+  <path d="M132 106 C140 116 140 134 132 144" fill="none" stroke="#60a5fa" stroke-width="6" stroke-linecap="round" opacity="0.75"/>
+  <path d="M146 92 C159 109 159 141 146 158" fill="none" stroke="#60a5fa" stroke-width="6" stroke-linecap="round" opacity="0.45"/>
+
+  <!-- Musical note (♪) -->
+  <g fill="url(#noteGrad)">
+    <!-- Note head -->
+    <ellipse cx="168" cy="166" rx="18" ry="13" transform="rotate(-18 168 166)"/>
+    <!-- Stem -->
+    <rect x="179" y="76" width="11" height="88" rx="5.5"/>
+    <!-- Flag -->
+    <path d="M184 78 C206 86 218 102 212 124 C205 108 196 98 184 96 Z"/>
+  </g>
+</svg>
