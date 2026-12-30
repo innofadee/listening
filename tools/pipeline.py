@@ -46,6 +46,7 @@ def song_paths(slug: str) -> dict[str, Path]:
     return {
         "dir": base,
         "source_wav": base / "source.wav",
+        "source_full_wav": base / "source.full.wav",
         "vocals_wav": base / "demucs" / "htdemucs_ft" / "source" / "vocals.wav",
         "inst_wav": base / "demucs" / "htdemucs_ft" / "source" / "no_vocals.wav",
         "midi": base / "muscriptor.mid",
@@ -116,6 +117,37 @@ def step_fetch(p: dict[str, Path], url: str | None, audio: Path | None) -> None:
     else:
         raise SystemExit("Please provide --url or --audio for --step fetch.")
     print(f"✓ Saved: {p['source_wav']}")
+
+
+def step_trim(p: dict[str, Path], start: str = "", end: str = "", restore: bool = False) -> None:
+    """Trim source.wav to [start, end] (backing up untouched original to source.full.wav), or restore."""
+    import shutil
+
+    src = p["source_wav"]
+    full = p["source_full_wav"]
+    if restore:
+        if not full.exists():
+            raise SystemExit("找不到備份檔 source.full.wav，無法還原。")
+        shutil.copy2(full, src)
+        print(f"✓ Restored full audio: {src}")
+        return
+    if not src.exists() and not full.exists():
+        raise SystemExit(f"Missing {src}. Run --step fetch first.")
+    start_s = (start or "").strip()
+    end_s = (end or "").strip()
+    if not start_s and not end_s:
+        raise SystemExit("Please provide --start and/or --end for --step trim.")
+    if not full.exists():
+        shutil.copy2(src, full)
+        print(f"✓ Backed up original audio to: {full}")
+    cmd = ["ffmpeg", "-y"]
+    if start_s:
+        cmd.extend(["-ss", start_s])
+    if end_s:
+        cmd.extend(["-to", end_s])
+    cmd.extend(["-i", str(full), "-ar", "44100", "-ac", "2", str(src)])
+    run_in_nix(cmd)
+    print(f"✓ Trimmed {src} ({start_s or '0'} -> {end_s or 'end'})")
 
 
 def step_separate(p: dict[str, Path]) -> None:
@@ -498,11 +530,14 @@ def main() -> int:
     parser.add_argument(
         "--step",
         required=True,
-        choices=["auto", "fetch", "separate", "muscriptor", "voice", "fast", "analyze", "game"],
+        choices=["auto", "fetch", "trim", "separate", "muscriptor", "voice", "fast", "analyze", "game"],
     )
     parser.add_argument("--with-separate", action="store_true", help="Include optional htdemucs_ft separation in --step auto")
     parser.add_argument("--url", help="YouTube URL for --step fetch")
     parser.add_argument("--audio", type=Path, help="Local audio file for --step fetch")
+    parser.add_argument("--start", default="", help="Trim start timestamp (e.g. 00:30 or 30) for --step trim")
+    parser.add_argument("--end", default="", help="Trim end timestamp (e.g. 03:45 or 225) for --step trim")
+    parser.add_argument("--restore", action="store_true", help="Restore source.full.wav back to source.wav for --step trim")
     parser.add_argument("--start-bar", type=int, default=1)
     parser.add_argument("--end-bar", type=int, default=0)
     parser.add_argument("--no-gui", action="store_true")
@@ -536,6 +571,8 @@ def main() -> int:
         print("✓ Auto preparation complete! Ready for Piano Roll.")
     elif args.step == "fetch":
         step_fetch(p, args.url, args.audio)
+    elif args.step == "trim":
+        step_trim(p, start=args.start, end=args.end, restore=args.restore)
     elif args.step == "fast":
         step_fast(p)
     elif args.step == "separate":

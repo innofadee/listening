@@ -346,6 +346,14 @@ HTML_PAGE = """<!DOCTYPE html>
           <input id="pmUrlIn" placeholder="貼上 YouTube 連結或本地音檔路徑 (.mp3 / .wav / .mp4)" style="flex:1;min-width:240px;" />
           <button class="save" id="pmFetchBtn">匯入音訊</button>
         </div>
+        <div class="row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:0.76rem;color:var(--muted);">
+          <span>✂️ 裁剪音訊（可選）：</span>
+          <input id="pmTrimStartIn" placeholder="起點 00:00" style="width:92px;" title="例如 00:30 或 30（留空從頭）" />
+          <span>–</span>
+          <input id="pmTrimEndIn" placeholder="終點 03:30" style="width:92px;" title="例如 03:30 或 210（留空到結尾）" />
+          <button id="pmTrimBtn" title="自動備份原曲至 source.full.wav 後裁剪 source.wav">裁剪</button>
+          <button id="pmTrimRestoreBtn" title="從 source.full.wav 還原完整音訊">還原原曲</button>
+        </div>
       </div>
       <div style="background:#11111b;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
         <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px;">2. 推薦順序：MuScriptor 吃原曲 →（選用）分離人聲提升波形與 F0/GAME → 重建 Piano Roll</div>
@@ -2335,6 +2343,27 @@ HTML_PAGE = """<!DOCTYPE html>
       pmRefresh();
     }
     document.getElementById('pmAutoAllBtn').addEventListener('click', () => pmRunStep('auto_all'));
+    async function pmTrimAudio(restore = false) {
+      const slug = pmSlug || document.getElementById('pmSongSel').value || '';
+      if (!slug) { showToast('請先選擇或匯入一首歌', true); return; }
+      const start = (document.getElementById('pmTrimStartIn').value || '').trim();
+      const end = (document.getElementById('pmTrimEndIn').value || '').trim();
+      if (!restore && !start && !end) { showToast('請輸入起點或終點（例如 00:30 / 03:30）', true); return; }
+      const resp = await fetch('/api/project/trim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, start, end, restore }),
+      });
+      const res = await resp.json();
+      if (resp.ok && res.ok) {
+        showToast(restore ? `已還原 ${slug} 完整音訊` : `已裁剪 ${slug} 的 source.wav`);
+        pmRefresh();
+      } else {
+        showToast(res.error || '裁剪失敗', true);
+      }
+    }
+    document.getElementById('pmTrimBtn').addEventListener('click', () => pmTrimAudio(false));
+    document.getElementById('pmTrimRestoreBtn').addEventListener('click', () => pmTrimAudio(true));
     document.getElementById('pmMuscBtn').addEventListener('click', () => pmRunStep('auto_ai'));
     document.getElementById('pmFastBtn').addEventListener('click', () => pmRunStep('fast'));
     document.getElementById('pmSepBtn').addEventListener('click', () => pmRunStep('separate'));
@@ -3424,6 +3453,46 @@ def make_handler(state_path: Path | None, out_xml: Path | None):
                     self._json(200, {"ok": True})
                 except Exception as exc:
                     self._json(500, {"ok": False, "error": str(exc)})
+                return
+            if self.path == "/api/project/trim":
+                length = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}") if length > 0 else {}
+                slug = str(body.get("slug") or "").strip()
+                start = str(body.get("start") or "").strip()
+                end = str(body.get("end") or "").strip()
+                restore = bool(body.get("restore"))
+                if not slug:
+                    self._json(400, {"error": "請先選擇或匯入一首歌"})
+                    return
+                if not restore and not start and not end:
+                    self._json(400, {"error": "請輸入起點或終點"})
+                    return
+                songs_dir = get_songs_dir(ROOT_DIR).resolve()
+                target = (songs_dir / slug).resolve()
+                try:
+                    target.relative_to(songs_dir)
+                except ValueError:
+                    self._json(400, {"error": "無效的專案名稱"})
+                    return
+                venv_py = get_venv_dir(ROOT_DIR) / "bin" / "python"
+                py_exe = str(venv_py) if venv_py.exists() else sys.executable
+                cmd = [py_exe, str(ROOT_DIR / "tools" / "pipeline.py"), slug, "--step", "trim"]
+                if restore:
+                    cmd.append("--restore")
+                else:
+                    if start:
+                        cmd.extend(["--start", start])
+                    if end:
+                        cmd.extend(["--end", end])
+                run_cwd = get_data_dir(ROOT_DIR) if str(ROOT_DIR).startswith("/nix/store/") else ROOT_DIR
+                run_cwd.mkdir(parents=True, exist_ok=True)
+                proc = subprocess.run(cmd, cwd=str(run_cwd), capture_output=True, text=True, errors="replace")
+                if proc.returncode != 0:
+                    err = (proc.stderr or proc.stdout or "裁剪失敗").strip().splitlines()[-1]
+                    self._json(400, {"error": err})
+                    return
+                peaks_cache.clear()
+                self._json(200, {"ok": True, "slug": slug})
                 return
             if self.path == "/api/project/open-folder":
                 length = int(self.headers.get("Content-Length") or "0")
