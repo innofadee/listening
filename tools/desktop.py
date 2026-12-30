@@ -3,8 +3,8 @@
 Native Desktop Window launcher for Listening (uses `pywebview` + WebKitGTK, no browser tabs).
 
 Usage:
-  python3 tools/desktop.py                       # Opens Listening Dashboard in a native window
-  python3 tools/desktop.py --mode roll --state songs/<slug>/<slug>-pianoroll.json --output songs/<slug>/<slug>-FINAL.musicxml
+  python3 tools/desktop.py                       # Opens Listening Piano Roll in a native window
+  python3 tools/desktop.py --state songs/<slug>/<slug>-pianoroll.json --output songs/<slug>/<slug>-FINAL.musicxml
 """
 
 from __future__ import annotations
@@ -46,21 +46,7 @@ def _port_in_use(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
-def _start_dashboard_server(port: int) -> tuple[ThreadingHTTPServer | None, str]:
-    from dashboard import JobRunner, make_handler
-
-    url = f"http://127.0.0.1:{port}/"
-    if _port_in_use("127.0.0.1", port):
-        return None, url
-    runner = JobRunner()
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(runner))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    _wait_for_port(url)
-    return server, url
-
-
-def _start_pianoroll_server(state_path: Path, out_xml: Path, port: int) -> tuple[ThreadingHTTPServer | None, str]:
+def _start_pianoroll_server(state_path: Path | None, out_xml: Path | None, port: int) -> tuple[ThreadingHTTPServer | None, str]:
     from piano_roll import make_handler
 
     if port and _port_in_use("127.0.0.1", port):
@@ -94,10 +80,9 @@ def _pick_default_state() -> tuple[Path | None, Path | None]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Listening Native Desktop GUI (pywebview)")
     parser.add_argument("input", nargs="?", type=Path, help="Optional .musicxml / .mxl / .mid / .json file to open")
-    parser.add_argument("--mode", choices=["roll", "dashboard"], default="roll")
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("--state", type=Path, help="Piano Roll state JSON (for --mode roll)")
-    parser.add_argument("--output", type=Path, help="Output MusicXML path (for --mode roll)")
+    parser.add_argument("--state", type=Path, help="Piano Roll state JSON")
+    parser.add_argument("--output", type=Path, help="Output MusicXML path")
     parser.add_argument("--title", default="", help="Window title override")
     args = parser.parse_args()
 
@@ -109,8 +94,8 @@ def main() -> int:
     except ImportError:
         print(
             "缺少 `pywebview`（與 WebKitGTK）。\n"
-            "請先執行 `sudo nixos-rebuild switch`（套用 packages.nix），"
-            "或暫時以 `tools/dashboard.py` 開啟瀏覽器版本。",
+            "請先執行 `sudo nixos-rebuild switch`（套用系統套件），"
+            "或暫時以 `tools/piano_roll.py` 開啟瀏覽器版本。",
             file=sys.stderr,
         )
         return 1
@@ -130,30 +115,22 @@ def main() -> int:
         server, url = _start_pianoroll_server(state_p, out_xml, port)
         title = args.title or f"Listening Piano Roll — {input_p.name}"
         size = (1400, 900)
-    elif args.mode == "roll":
+    else:
         state_p = args.state.resolve() if args.state else None
         out_xml = args.output.resolve() if args.output else None
         if state_p is None or not state_p.exists():
             state_p, out_xml = _pick_default_state()
-        if state_p is None or not state_p.exists():
-            # Fallback to dashboard if no song exists yet
-            port = args.port or 8760
-            server, url = _start_dashboard_server(port)
-            title = args.title or "Listening 轉譜工作台"
-            size = (1080, 820)
-        else:
+        if state_p is not None and state_p.exists():
             out_xml = out_xml or state_p.with_name(
                 state_p.name.replace("-pianoroll.json", "-FINAL.musicxml")
             )
-            port = args.port or 8767
-            server, url = _start_pianoroll_server(state_p, out_xml, port)
             title = args.title or f"Listening Piano Roll — {state_p.parent.name}"
-            size = (1400, 900)
-    else:
-        port = args.port or 8760
-        server, url = _start_dashboard_server(port)
-        title = args.title or "Listening 轉譜工作台"
-        size = (1080, 820)
+        else:
+            state_p, out_xml = None, None
+            title = args.title or "Listening Piano Roll"
+        port = args.port if args.port else (0 if _port_in_use("127.0.0.1", 8767) else 8767)
+        server, url = _start_pianoroll_server(state_p, out_xml, port)
+        size = (1400, 900)
 
     def _on_closed() -> None:
         if server is not None:

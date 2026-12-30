@@ -74,7 +74,7 @@
               runHook preInstall
               mkdir -p $out/bin $out/share/listening $out/share/applications $out/share/icons/hicolor/scalable/apps
 
-              cp -r listening tools assets scripts pyproject.toml $out/share/listening/
+              cp -r listening tools assets scripts pyproject.toml flake.nix flake.lock $out/share/listening/
               cp ${./assets/listening.svg} $out/share/icons/hicolor/scalable/apps/listening.svg
               cp ${desktopItem}/share/applications/listening.desktop $out/share/applications/listening.desktop
 

@@ -2253,6 +2253,7 @@ HTML_PAGE = """<!DOCTYPE html>
       });
       const res = await resp.json();
       if (!resp.ok) showToast(res.error || '執行失敗', true);
+      else if (step === 'setup_ml') showToast('已開始在背景安裝 ML 環境，請查看下方日誌...');
       pmRefresh();
     }
     document.getElementById('pmAutoAllBtn').addEventListener('click', () => pmRunStep('auto_all'));
@@ -2512,13 +2513,19 @@ HTML_PAGE = """<!DOCTYPE html>
       audioOffsetSec = Number(data.audioOffsetSec || 0);
       document.getElementById('audioOffIn').value = audioOffsetSec;
       document.getElementById('bpmIn').value = Number(data.bpm || 124).toFixed(2);
-      nextNewId = Math.max(10000, ...data.notes.map(n => n.id || 0)) + 1;
-      player.src = '/audio/mix';
+      nextNewId = Math.max(10000, ...(data.notes || []).map(n => n.id || 0)) + 1;
+      if (data.audio && data.audio.mix) {
+        player.src = '/audio/mix';
+        loadPeaks('mix');
+      }
       resizeCanvases();
-      hscroll.scrollLeft = Math.max(0, 46 * BEAT_W); // Jump to M12-M13!
-      curBeat = 48;
+      hscroll.scrollLeft = data.empty ? 0 : Math.max(0, 46 * BEAT_W); // Jump to M12-M13!
+      curBeat = data.empty ? 0 : 48;
       drawAll();
-      loadPeaks('mix');
+      if (data.empty) {
+        projectModal.style.display = 'flex';
+        pmRefresh();
+      }
     })();
   </script>
 </body>
@@ -3151,12 +3158,12 @@ def refine_pianoroll_state(
     return new_data, stats
 
 
-def make_handler(state_path: Path, out_xml: Path):
-    from dashboard import JobRunner
+def make_handler(state_path: Path | None, out_xml: Path | None):
+    from listening.jobs import JobRunner, list_songs, step_status
 
     peaks_cache: dict[str, dict] = {}
-    state_box = {"state_path": state_path, "out_xml": out_xml}
-    job_runner = JobRunner()
+    state_box: dict[str, Path | None] = {"state_path": state_path, "out_xml": out_xml}
+    job_runner = JobRunner(ROOT_DIR)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
@@ -3209,8 +3216,9 @@ def make_handler(state_path: Path, out_xml: Path):
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/api/project/lyrics":
-                lp = state_box["state_path"].parent / "lyrics.md"
-                self._json(200, {"text": lp.read_text(encoding="utf-8") if lp.exists() else ""})
+                sp = state_box["state_path"]
+                lp = sp.parent / "lyrics.md" if sp is not None else None
+                self._json(200, {"text": lp.read_text(encoding="utf-8") if (lp and lp.exists()) else ""})
                 return
             if parsed.path in {"/", "/index.html"}:
                 raw = HTML_PAGE.encode("utf-8")
@@ -3233,11 +3241,11 @@ def make_handler(state_path: Path, out_xml: Path):
                 self.send_error(404)
                 return
             if parsed.path == "/api/projects":
-                from dashboard import list_songs, step_status
                 songs_dir = get_songs_dir(ROOT_DIR)
                 qs = urllib.parse.parse_qs(parsed.query)
+                sp = state_box["state_path"]
                 cur_slug = (qs.get("slug") or [""])[0] or (
-                    state_box["state_path"].parent.name if state_box["state_path"].parent.parent == songs_dir else ""
+                    sp.parent.name if (sp is not None and sp.parent.parent == songs_dir) else ""
                 )
                 gpu_pct = None
                 vals = []
@@ -3253,26 +3261,43 @@ def make_handler(state_path: Path, out_xml: Path):
                     or (Path.home() / ".local" / "share" / "listening" / "venv" / "bin" / "muscriptor").exists()
                 )
                 self._json(200, {
-                    "songs": list_songs(),
+                    "songs": list_songs(songs_dir),
                     "currentSlug": cur_slug,
-                    "steps": step_status(cur_slug) if cur_slug else {},
+                    "steps": step_status(songs_dir, cur_slug) if cur_slug else {},
                     "gpuPct": gpu_pct,
                     "mlReady": ml_ready,
                     "job": job_runner.snapshot(),
                 })
                 return
             if parsed.path == "/api/data":
-                self._json(200, json.loads(state_box["state_path"].read_text(encoding="utf-8")))
+                sp = state_box["state_path"]
+                if sp is None or not sp.exists():
+                    self._json(200, {
+                        "bpm": 120.0,
+                        "keyFifths": 0,
+                        "audioOffsetSec": 0.0,
+                        "totalBeats": 32.0,
+                        "audio": {},
+                        "chords": [],
+                        "notes": [],
+                        "empty": True,
+                    })
+                    return
+                self._json(200, json.loads(sp.read_text(encoding="utf-8")))
                 return
             if parsed.path.startswith("/api/peaks/"):
+                sp = state_box["state_path"]
+                if sp is None or not sp.exists():
+                    self.send_error(404)
+                    return
                 track = parsed.path.split("/", 3)[3]
                 if track not in peaks_cache:
-                    data = json.loads(state_box["state_path"].read_text(encoding="utf-8"))
+                    data = json.loads(sp.read_text(encoding="utf-8"))
                     rel = (data.get("audio") or {}).get(track)
                     if not rel:
                         self.send_error(404)
                         return
-                    wav_path = resolve_audio_path(rel, ROOT_DIR, state_box["state_path"])
+                    wav_path = resolve_audio_path(rel, ROOT_DIR, sp)
                     if not wav_path.exists():
                         self.send_error(404)
                         return
@@ -3280,13 +3305,17 @@ def make_handler(state_path: Path, out_xml: Path):
                 self._json(200, peaks_cache[track])
                 return
             if parsed.path.startswith("/audio/"):
+                sp = state_box["state_path"]
+                if sp is None or not sp.exists():
+                    self.send_error(404)
+                    return
                 track = parsed.path.split("/", 2)[2]
-                data = json.loads(state_box["state_path"].read_text(encoding="utf-8"))
+                data = json.loads(sp.read_text(encoding="utf-8"))
                 rel = (data.get("audio") or {}).get(track)
                 if not rel:
                     self.send_error(404)
                     return
-                self._serve_wav(resolve_audio_path(rel, ROOT_DIR, state_box["state_path"]))
+                self._serve_wav(resolve_audio_path(rel, ROOT_DIR, sp))
                 return
             self.send_error(404)
 
@@ -3306,7 +3335,8 @@ def make_handler(state_path: Path, out_xml: Path):
                     if not target.exists():
                         target = songs_dir
                 else:
-                    target = state_box["state_path"].parent.resolve()
+                    sp = state_box["state_path"]
+                    target = sp.parent.resolve() if sp is not None else songs_dir
                     if not target.exists():
                         target = songs_dir
                 ok, opener, folder_or_err = open_folder_in_file_manager(target)
@@ -3316,9 +3346,13 @@ def make_handler(state_path: Path, out_xml: Path):
                 self._json(200, {"ok": True, "opener": opener, "folder": folder_or_err})
                 return
             if self.path == "/api/project/lyrics":
+                sp = state_box["state_path"]
+                if sp is None:
+                    self._json(400, {"error": "請先建立或開啟專案"})
+                    return
                 length = int(self.headers.get("Content-Length") or "0")
                 body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
-                lp = state_box["state_path"].parent / "lyrics.md"
+                lp = sp.parent / "lyrics.md"
                 lp.parent.mkdir(parents=True, exist_ok=True)
                 lp.write_text(str(body.get("text") or ""), encoding="utf-8")
                 self._json(200, {"ok": True})
@@ -3366,10 +3400,11 @@ def make_handler(state_path: Path, out_xml: Path):
                     if not setup_sh.exists():
                         self._json(404, {"error": f"找不到安裝腳本：{setup_sh}"})
                         return
-                    ok, msg = job_runner.start_background(
-                        "安裝本機 ML 環境",
-                        ["nix", "develop", f"path:{ROOT_DIR}", "-c", "bash", str(setup_sh)],
-                    )
+                    if (ROOT_DIR / "flake.nix").exists() and shutil.which("nix"):
+                        cmd = ["nix", "develop", f"path:{ROOT_DIR}", "--no-write-lock-file", "-c", "bash", str(setup_sh)]
+                    else:
+                        cmd = ["bash", str(setup_sh)]
+                    ok, msg = job_runner.start_background("安裝本機 ML 環境", cmd)
                     self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
                     return
                 if not slug:
@@ -3436,9 +3471,12 @@ def make_handler(state_path: Path, out_xml: Path):
                 self._json(400, {"error": f"Unknown step: {step}"})
                 return
             if self.path == "/api/save":
+                sp = state_box["state_path"]
+                if sp is None:
+                    self._json(400, {"error": "請先建立或開啟專案"})
+                    return
                 length = int(self.headers.get("Content-Length") or "0")
                 data = json.loads(self.rfile.read(length).decode("utf-8"))
-                sp = state_box["state_path"]
                 if sp.exists():
                     sp.with_suffix(".json.bak").write_bytes(sp.read_bytes())
                 sp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -3450,7 +3488,7 @@ def make_handler(state_path: Path, out_xml: Path):
                     self._json(400, {"error": "找不到 mscore / musescore"})
                     return
                 ox = state_box["out_xml"]
-                if not ox.exists():
+                if ox is None or not ox.exists():
                     self._json(400, {"error": "請先執行一次匯出。"})
                     return
                 subprocess.Popen([mscore, str(ox)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -3463,8 +3501,11 @@ def make_handler(state_path: Path, out_xml: Path):
                     sp = state_box["state_path"]
                     cur_state = payload.get("state")
                     if not isinstance(cur_state, dict):
+                        if sp is None or not sp.exists():
+                            self._json(400, {"error": "請先建立或開啟專案"})
+                            return
                         cur_state = json.loads(sp.read_text(encoding="utf-8"))
-                    bars_json = _find_companion_bars_json(sp)
+                    bars_json = _find_companion_bars_json(sp) if sp is not None else None
                     refined, stats = refine_pianoroll_state(
                         cur_state,
                         bars_json=bars_json,
@@ -3486,6 +3527,9 @@ def make_handler(state_path: Path, out_xml: Path):
                     from finalize_score import restore_punctuation_on_notes, write_polyphonic_musicxml
                     sp = state_box["state_path"]
                     ox = state_box["out_xml"]
+                    if sp is None or ox is None or not sp.exists():
+                        self._json(400, {"error": "請先建立或開啟專案"})
+                        return
                     data = json.loads(sp.read_text(encoding="utf-8"))
                     bpm = float(data.get("bpm") or 124.0)
                     key_fifths = int(cfg.get("keyFifths", data.get("keyFifths", -1)))

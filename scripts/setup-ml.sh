@@ -23,7 +23,11 @@ mkdir -p "$DATA_DIR"
 echo "🎧 Setting up Listening ML virtualenv at: $VENV_DIR"
 python3 -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --upgrade pip
-"$VENV_DIR/bin/pip" install -e "$ROOT_DIR[all]" mido
+if [ -w "$ROOT_DIR" ]; then
+  "$VENV_DIR/bin/pip" install -e "$ROOT_DIR[all]" mido
+else
+  "$VENV_DIR/bin/pip" install "$ROOT_DIR[all]" mido
+fi
 
 if [ ! -d "$MUSCRIPTOR_DIR" ]; then
   echo "Cloning MuScriptor into: $MUSCRIPTOR_DIR"
