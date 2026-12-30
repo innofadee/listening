@@ -437,7 +437,7 @@ def write_polyphonic_musicxml(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Finalize Piano Roll JSON -> polyphonic punctuated MusicXML + Volta repeats + PDF")
     parser.add_argument("state_json", type=Path)
-    parser.add_argument("--lyrics-md", type=Path, default=ROOT_DIR / "lyrics" / "OnTheFrontline.md")
+    parser.add_argument("--lyrics-md", type=Path, default=None)
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--title", default="On The Frontline")
     parser.add_argument("--repeat-volta", action="store_true", help="Apply clean M022-M051 ||: 1.[M052-M056] :|| 2.[M087-M109] repeat")
@@ -456,7 +456,7 @@ def main() -> int:
     ]
     raw_notes.sort(key=lambda x: (float(x["startBeat"]), -int(x["midi"])))
 
-    punct_added = restore_punctuation_on_notes(raw_notes, args.lyrics_md)
+    punct_added = restore_punctuation_on_notes(raw_notes, args.lyrics_md) if args.lyrics_md else 0
     total_song_bars = max(
         int(math.ceil(max((float(n["endBeat"]) for n in raw_notes), default=4.0) / 4.0)),
         109,

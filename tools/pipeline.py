@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified 7-step Audio-to-Lead-Sheet pipeline for `/home/fung/projects/innofadee/listening`.
+Unified 7-step Audio-to-Lead-Sheet pipeline for Listening.
 
 Each new song gets its own isolated workspace under `songs/<slug>/`:
   songs/<slug>/
@@ -37,21 +37,10 @@ TOOLS_DIR = ROOT_DIR / "tools"
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from listening.paths import get_data_dir, get_songs_dir
+from listening.paths import get_data_dir, get_songs_dir, get_venv_dir
 
 
-def _find_venv_dir() -> Path:
-    candidates = [
-        ROOT_DIR / ".venv",
-        Path.home() / ".local" / "share" / "listening" / "venv",
-    ]
-    for cand in candidates:
-        if (cand / "bin" / "python").exists():
-            return cand
-    return ROOT_DIR / ".venv"
-
-
-VENV_DIR = _find_venv_dir()
+VENV_DIR = get_venv_dir(ROOT_DIR)
 PYTHON = str(VENV_DIR / "bin" / "python") if (VENV_DIR / "bin" / "python").exists() else sys.executable
 MUSCRIPTOR_BIN = str(VENV_DIR / "bin" / "muscriptor")
 

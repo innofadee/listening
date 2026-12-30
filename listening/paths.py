@@ -3,25 +3,63 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 
-def get_data_dir(root_dir: Path) -> Path:
-    """Return writable data root (uses ~/.local/share/listening when root_dir is read-only)."""
+def get_data_dir(root_dir: Path | None = None) -> Path:
+    """Return writable user data root (defaults to ~/.local/share/listening, never the git repo)."""
     env_data = os.environ.get("LISTENING_DATA_DIR")
     if env_data:
         return Path(env_data).expanduser()
-    if str(root_dir).startswith("/nix/store") or not os.access(root_dir, os.W_OK):
-        return Path.home() / ".local" / "share" / "listening"
-    return root_dir
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    if xdg_data:
+        return Path(xdg_data).expanduser() / "listening"
+    return Path.home() / ".local" / "share" / "listening"
 
 
-def get_songs_dir(root_dir: Path) -> Path:
+def get_songs_dir(root_dir: Path | None = None) -> Path:
     """Return writable songs directory."""
     env_songs = os.environ.get("LISTENING_SONGS_DIR")
     if env_songs:
         return Path(env_songs).expanduser()
     return get_data_dir(root_dir) / "songs"
+
+
+def get_venv_dir(root_dir: Path) -> Path:
+    """Return the ML virtualenv directory, checking user data dir and repo dir."""
+    candidates: list[Path] = []
+    for var in ("LISTENING_VENV_DIR", "VENV_DIR"):
+        val = os.environ.get(var)
+        if val:
+            candidates.append(Path(val).expanduser())
+    data_dir = get_data_dir(root_dir)
+    candidates.extend([
+        data_dir / "venv",
+        data_dir / ".venv",
+        root_dir / ".venv",
+        root_dir / "venv",
+    ])
+    for cand in candidates:
+        if (cand / "bin" / "python").exists():
+            return cand
+    return data_dir / "venv"
+
+
+def open_folder_in_file_manager(target: Path) -> tuple[bool, str, str]:
+    """Open a directory in luciole (falling back to xdg-open)."""
+    opener = shutil.which("luciole") or shutil.which("xdg-open")
+    if not opener:
+        return False, "", "找不到 luciole 或 xdg-open"
+    target.mkdir(parents=True, exist_ok=True)
+    subprocess.Popen(
+        [opener, str(target)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return True, Path(opener).name, str(target.name)
 
 
 def resolve_audio_path(rel_or_abs: str, root_dir: Path, state_path: Path | None = None) -> Path:

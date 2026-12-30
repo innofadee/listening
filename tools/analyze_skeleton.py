@@ -25,6 +25,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from listening.paths import get_data_dir
 from listening.transcription import detect_key_from_chroma
 
 PC_NAMES_FLAT = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
@@ -723,7 +724,7 @@ def main() -> int:
         "bars": bars,
     }
 
-    out_prefix = args.output or (ROOT_DIR / "output" / args.midi.stem)
+    out_prefix = args.output or (get_data_dir(ROOT_DIR) / "output" / args.midi.stem)
     out_prefix.parent.mkdir(parents=True, exist_ok=True)
     json_path = out_prefix.with_suffix(".analysis.json")
     md_path = out_prefix.with_suffix(".analysis.md")

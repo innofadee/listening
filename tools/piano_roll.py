@@ -52,7 +52,7 @@ PC_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(ROOT_DIR / "tools"))
-from listening.paths import get_songs_dir, resolve_audio_path  # noqa: E402
+from listening.paths import get_data_dir, get_songs_dir, get_venv_dir, open_folder_in_file_manager, resolve_audio_path  # noqa: E402
 from muscriptor_to_musicxml import compute_symbolic_chords, read_track_notes_beats  # noqa: E402
 
 HTML_PAGE = """<!DOCTYPE html>
@@ -3249,7 +3249,7 @@ def make_handler(state_path: Path, out_xml: Path):
                 if vals:
                     gpu_pct = max(vals)
                 ml_ready = (
-                    (ROOT_DIR / ".venv" / "bin" / "muscriptor").exists()
+                    (get_venv_dir(ROOT_DIR) / "bin" / "muscriptor").exists()
                     or (Path.home() / ".local" / "share" / "listening" / "venv" / "bin" / "muscriptor").exists()
                 )
                 self._json(200, {
@@ -3309,12 +3309,11 @@ def make_handler(state_path: Path, out_xml: Path):
                     target = state_box["state_path"].parent.resolve()
                     if not target.exists():
                         target = songs_dir
-                opener = shutil.which("luciole") or shutil.which("xdg-open")
-                if not opener:
-                    self._json(400, {"error": "找不到 luciole 或 xdg-open"})
+                ok, opener, folder_or_err = open_folder_in_file_manager(target)
+                if not ok:
+                    self._json(400, {"error": folder_or_err})
                     return
-                subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self._json(200, {"ok": True, "opener": Path(opener).name, "folder": str(target.name)})
+                self._json(200, {"ok": True, "opener": opener, "folder": folder_or_err})
                 return
             if self.path == "/api/project/lyrics":
                 length = int(self.headers.get("Content-Length") or "0")
@@ -3340,7 +3339,7 @@ def make_handler(state_path: Path, out_xml: Path):
                     base.mkdir(parents=True, exist_ok=True)
                     mid_path = base / "muscriptor.mid"
                     mid_path.write_bytes(base64.b64decode(b64))
-                    venv_py = ROOT_DIR / ".venv" / "bin" / "python"
+                    venv_py = get_venv_dir(ROOT_DIR) / "bin" / "python"
                     py_exe = str(venv_py) if venv_py.exists() else sys.executable
                     pipe = [py_exe, str(ROOT_DIR / "tools" / "pipeline.py"), slug]
                     subprocess.run([*pipe, "--step", "analyze"], check=False, cwd=str(ROOT_DIR))
@@ -3378,7 +3377,7 @@ def make_handler(state_path: Path, out_xml: Path):
                     return
                 songs_dir = get_songs_dir(ROOT_DIR)
                 tools_dir = ROOT_DIR / "tools"
-                venv_py = ROOT_DIR / ".venv" / "bin" / "python"
+                venv_py = get_venv_dir(ROOT_DIR) / "bin" / "python"
                 py_exe = str(venv_py) if venv_py.exists() else sys.executable
                 base = songs_dir / slug
                 pipe = [py_exe, str(tools_dir / "pipeline.py"), slug]
@@ -3555,7 +3554,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Interactive Piano Roll lead vocal & lyric aligner")
     parser.add_argument("input", nargs="?", type=Path, help="Optional .musicxml / .mxl / .mid / .json file to open directly")
     parser.add_argument("--midi", type=Path, default=None)
-    parser.add_argument("--lyrics", type=Path, default=ROOT_DIR / "lyrics" / "OnTheFrontline.md")
+    parser.add_argument("--lyrics", type=Path, default=None)
     parser.add_argument("--state", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--key-fifths", type=int, default=-1)
@@ -3573,9 +3572,10 @@ def main() -> int:
             rebuild=args.rebuild,
         )
     else:
-        midi_path = args.midi or (ROOT_DIR / "_work" / "On-The-Frontline.mid")
-        args.state = args.state or (ROOT_DIR / "output" / "On-The-Frontline-pianoroll.json")
-        args.output = args.output or (ROOT_DIR / "output" / "On-The-Frontline-pianoroll.musicxml")
+        data_dir = get_data_dir(ROOT_DIR)
+        midi_path = args.midi or (data_dir / "_work" / "On-The-Frontline.mid")
+        args.state = args.state or (data_dir / "output" / "On-The-Frontline-pianoroll.json")
+        args.output = args.output or (data_dir / "output" / "On-The-Frontline-pianoroll.musicxml")
         if args.rebuild or not args.state.exists():
             args.state.parent.mkdir(parents=True, exist_ok=True)
             init_data = build_initial_state(midi_path, args.lyrics, key_fifths=args.key_fifths)

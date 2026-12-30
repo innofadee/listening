@@ -26,19 +26,12 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from listening.paths import get_songs_dir
+from listening.paths import get_songs_dir, get_venv_dir, open_folder_in_file_manager
 
 SONGS_DIR = get_songs_dir(ROOT_DIR)
 TOOLS_DIR = ROOT_DIR / "tools"
-VENV_PY = Path.home() / ".local" / "share" / "listening" / "venv" / "bin" / "python"
-if (ROOT_DIR / ".venv" / "bin" / "python").exists():
-    PYTHON = str(ROOT_DIR / ".venv" / "bin" / "python")
-elif VENV_PY.exists():
-    PYTHON = str(VENV_PY)
-else:
-    PYTHON = sys.executable
-if not Path(PYTHON).exists():
-    PYTHON = sys.executable
+VENV_PY = get_venv_dir(ROOT_DIR) / "bin" / "python"
+PYTHON = str(VENV_PY) if VENV_PY.exists() else sys.executable
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -152,6 +145,7 @@ HTML_PAGE = """<!DOCTYPE html>
           <label style="font-size:0.84rem;color:var(--muted);">目前歌曲</label>
           <select id="songSel" style="min-width:190px;"></select>
           <button id="refreshBtn">↻ 重新整理</button>
+          <button id="openFolderBtn" title="使用檔案總管 (luciole) 開啟專案資料夾 (Ctrl+O)">📂 開啟資料夾</button>
         </div>
         <div class="row">
           <input id="newSlugIn" placeholder="新歌代號 (例: my-song)" style="width:175px;" />
@@ -351,7 +345,24 @@ HTML_PAGE = """<!DOCTYPE html>
       const res = await resp.json();
       if (!resp.ok) { alert(res.error || '無法執行'); return; }
       if (autoOpen && !res.background) setTimeout(() => window.open(autoOpen, '_blank'), 600);
-      fetchStatus();
+      async function openProjectFolder() {
+      const resp = await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: currentSlug }),
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) alert(res.error || '無法開啟資料夾');
+    }
+    document.getElementById('openFolderBtn').addEventListener('click', () => openProjectFolder());
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        openProjectFolder();
+      }
+    }, true);
+
+    fetchStatus();
     }
 
     document.getElementById('songSel').addEventListener('change', (e) => { currentSlug = e.target.value; loadLyrics(currentSlug); fetchStatus(currentSlug); });
@@ -372,7 +383,24 @@ HTML_PAGE = """<!DOCTYPE html>
       await fetch('/api/cancel', { method: 'POST' });
       btn.disabled = false;
       btn.textContent = '✕ 取消';
-      fetchStatus();
+      async function openProjectFolder() {
+      const resp = await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: currentSlug }),
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) alert(res.error || '無法開啟資料夾');
+    }
+    document.getElementById('openFolderBtn').addEventListener('click', () => openProjectFolder());
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        openProjectFolder();
+      }
+    }, true);
+
+    fetchStatus();
     });
     document.getElementById('fetchBtn').addEventListener('click', async () => {
       const v = (document.getElementById('urlIn').value || '').trim();
@@ -432,6 +460,23 @@ HTML_PAGE = """<!DOCTYPE html>
         alert(res.error || '匯入 MIDI 失敗');
       }
     });
+
+    async function openProjectFolder() {
+      const resp = await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: currentSlug }),
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) alert(res.error || '無法開啟資料夾');
+    }
+    document.getElementById('openFolderBtn').addEventListener('click', () => openProjectFolder());
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        openProjectFolder();
+      }
+    }, true);
 
     fetchStatus();
   </script>
@@ -644,6 +689,26 @@ def make_handler(runner: JobRunner):
                 lp.parent.mkdir(parents=True, exist_ok=True)
                 lp.write_text(str(body.get("text") or ""), encoding="utf-8")
                 self._json(200, {"ok": True})
+                return
+            if self.path == "/api/open-folder":
+                songs_dir = SONGS_DIR.resolve()
+                slug = str(body.get("slug") or "").strip()
+                if slug:
+                    target = (songs_dir / slug).resolve()
+                    try:
+                        target.relative_to(songs_dir)
+                    except ValueError:
+                        self._json(400, {"error": "無效的專案路徑"})
+                        return
+                    if not target.exists():
+                        target = songs_dir
+                else:
+                    target = songs_dir
+                ok, opener, folder_or_err = open_folder_in_file_manager(target)
+                if not ok:
+                    self._json(400, {"error": folder_or_err})
+                    return
+                self._json(200, {"ok": True, "opener": opener, "folder": folder_or_err})
                 return
             if self.path == "/api/cancel":
                 ok = runner.cancel()
