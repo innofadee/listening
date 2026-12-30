@@ -271,6 +271,17 @@ HTML_PAGE = """<!DOCTYPE html>
     <div style="font-size:0.72rem;color:var(--muted);margin-top:6px;">提示：點上方尺規的和弦字即可直接修改／刪除和弦</div>
   </div>
 
+  <div id="promptModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:95;align-items:center;justify-content:center;">
+    <div style="width:min(420px,92vw);background:#171b26;border:1px solid rgba(255,255,255,0.18);border-radius:12px;padding:16px 18px;box-shadow:0 20px 50px rgba(0,0,0,0.62);">
+      <div id="promptModalTitle" style="font-size:0.9rem;color:#cdd6f4;margin-bottom:10px;"></div>
+      <input id="promptModalInput" type="text" style="width:100%;box-sizing:border-box;margin-bottom:12px;" />
+      <div class="row" style="justify-content:flex-end;gap:8px;">
+        <button id="promptModalCancel">取消</button>
+        <button id="promptModalOk" class="save">確定</button>
+      </div>
+    </div>
+  </div>
+
   <div id="lyricsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:86;align-items:center;justify-content:center;">
     <div style="width:min(640px,94vw);background:#181825;border:1px solid var(--border);border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.58);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
@@ -686,6 +697,46 @@ HTML_PAGE = """<!DOCTYPE html>
       toastEl.classList.add('show');
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+    }
+
+    function showPromptDialog(message, defaultValue = '', placeholder = '') {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('promptModal');
+        const titleEl = document.getElementById('promptModalTitle');
+        const inputEl = document.getElementById('promptModalInput');
+        const okBtn = document.getElementById('promptModalOk');
+        const cancelBtn = document.getElementById('promptModalCancel');
+
+        titleEl.textContent = message;
+        inputEl.value = defaultValue;
+        inputEl.placeholder = placeholder;
+        modal.style.display = 'flex';
+
+        const finish = (val) => {
+          modal.style.display = 'none';
+          okBtn.removeEventListener('click', onOk);
+          cancelBtn.removeEventListener('click', onCancel);
+          inputEl.removeEventListener('keydown', onKey);
+          modal.removeEventListener('click', onBackdrop);
+          resolve(val);
+        };
+        const onOk = () => finish(inputEl.value);
+        const onCancel = () => finish(null);
+        const onKey = (ev) => {
+          ev.stopPropagation();
+          if (ev.key === 'Enter') { ev.preventDefault(); onOk(); }
+          else if (ev.key === 'Escape') { ev.preventDefault(); onCancel(); }
+        };
+        const onBackdrop = (ev) => {
+          if (ev.target === modal) onCancel();
+        };
+
+        okBtn.addEventListener('click', onOk);
+        cancelBtn.addEventListener('click', onCancel);
+        inputEl.addEventListener('keydown', onKey);
+        modal.addEventListener('click', onBackdrop);
+        setTimeout(() => { inputEl.focus(); inputEl.select(); }, 0);
+      });
     }
 
     function pushUndo() {
@@ -1142,7 +1193,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     // Pointer interactions: playhead drag, move note, resize note edge
-    rollCanvas.addEventListener('mousedown', (e) => {
+    rollCanvas.addEventListener('mousedown', async (e) => {
       if (!data) return;
       const rect = rollCanvas.getBoundingClientRect();
       const mx = e.clientX - rect.left;
@@ -1155,11 +1206,12 @@ HTML_PAGE = """<!DOCTYPE html>
         const chords = data.chords || [];
         const existingIdx = chords.findIndex(ch => clickBeat >= ch.startBeat && clickBeat < ch.endBeat);
         const curLbl = existingIdx >= 0 ? chords[existingIdx].label : '';
-        const input = window.prompt(
+        const input = await showPromptDialog(
           existingIdx >= 0
             ? `修改和弦（留空則刪除「${curLbl}」）:`
             : `在第 ${(Math.floor(clickBeat / 4) + 1)} 小節新增和弦（例如 F、Dm、Bb、C7）:`,
-          curLbl
+          curLbl,
+          'F / Dm / Bb / C7'
         );
         if (input === null) return;
         const trimmed = input.trim();
@@ -2222,7 +2274,11 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('pmFetchBtn').addEventListener('click', async () => {
       const v = (document.getElementById('pmUrlIn').value || '').trim();
       if (!v) { showToast('請貼上 YouTube 連結或本地音檔路徑', true); return; }
-      const chosen = window.prompt('請輸入專案名稱（取消則不匯入）：', pmSlug || 'my-song');
+      const chosen = await showPromptDialog(
+        '請輸入專案名稱（取消則不匯入）：',
+        pmSlug || 'my-song',
+        'my-song'
+      );
       if (chosen === null) return;
       const slug = pmSlugify(chosen);
       if (!slug) { showToast('名稱無效，請使用英文、數字或連字號', true); return; }

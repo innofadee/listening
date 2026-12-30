@@ -86,6 +86,7 @@
               export GST_PLUGIN_SYSTEM_PATH_1_0="${gstPluginPath}\''${GST_PLUGIN_SYSTEM_PATH_1_0:+:\$GST_PLUGIN_SYSTEM_PATH_1_0}"
               export LD_LIBRARY_PATH="${runtimeLibPath}\''${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
               export GIO_EXTRA_MODULES="${pkgs.glib-networking}/lib/gio/modules"
+              export GTK_USE_PORTAL="''${GTK_USE_PORTAL:-1}"
               exec "${pythonEnv}/bin/python3" "\$DIR/tools/desktop.py" "\$@"
               EOF
               chmod +x $out/bin/listening
