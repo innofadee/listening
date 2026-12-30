@@ -53,7 +53,7 @@ HTML_PAGE = """<!DOCTYPE html>
       margin: 0;
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      font-family: "Noto Sans", "Noto Sans CJK TC", "Noto Sans TC", "Noto Color Emoji", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       padding: 20px 16px 40px;
     }
     .wrap { max-width: 860px; margin: 0 auto; }
@@ -208,6 +208,12 @@ HTML_PAGE = """<!DOCTYPE html>
       <div class="row" style="margin-top:10px;justify-content:space-between;font-size:0.8rem;color:var(--muted);">
         <span>選用：分離純人聲軌（讓歌詞對齊與波形顯示更清晰，不影響骨架準度）</span>
         <button id="sepBtn" style="padding:5px 11px;font-size:0.8rem;">分離人聲 / 伴奏</button>
+      </div>
+      <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:0.8rem;color:var(--muted);">
+        <span>弱 GPU 備案：</span>
+        <button id="openMuscWebBtn" title="在瀏覽器開啟 muscriptor.kyutai.org，將 source.wav 拖上去轉檔">🌐 開啟 MuScriptor 網頁</button>
+        <button id="importMidBtn" title="匯入從網頁版下載的 .mid（自動存為 muscriptor.mid 並分析對齊）">📥 匯入 .mid</button>
+        <input id="importMidIn" type="file" accept=".mid,.midi" style="display:none;" />
       </div>
     </div>
 
@@ -386,6 +392,35 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('sepBtn').addEventListener('click', () => postRun({ step: 'separate' }));
     document.getElementById('openBarsBtn').addEventListener('click', () => postRun({ step: 'bars' }, 'http://127.0.0.1:8765/'));
     document.getElementById('openRollBtn').addEventListener('click', () => postRun({ step: 'roll' }, 'http://127.0.0.1:8767/'));
+    document.getElementById('openMuscWebBtn').addEventListener('click', () => {
+      window.open('https://muscriptor.kyutai.org', '_blank', 'noopener');
+    });
+    document.getElementById('importMidBtn').addEventListener('click', () => {
+      if (!currentSlug()) { alert('請先選擇或建立歌曲專案'); return; }
+      document.getElementById('importMidIn').click();
+    });
+    document.getElementById('importMidIn').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const slug = currentSlug();
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const b64 = btoa(bin);
+      const resp = await fetch('/api/project/import-midi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, filename: file.name, dataBase64: b64 }),
+      });
+      const res = await resp.json();
+      e.target.value = '';
+      if (resp.ok && res.ok) {
+        await fetchStatus();
+      } else {
+        alert(res.error || '匯入 MIDI 失敗');
+      }
+    });
 
     fetchStatus();
   </script>
@@ -602,6 +637,26 @@ def make_handler(runner: JobRunner):
             if self.path == "/api/cancel":
                 ok = runner.cancel()
                 self._json(200, {"ok": ok})
+                return
+            if self.path == "/api/project/import-midi":
+                import base64
+                slug = str(body.get("slug") or "").strip()
+                b64 = str(body.get("dataBase64") or "")
+                if not slug or not b64:
+                    self._json(400, {"error": "缺少專案名稱或 MIDI 檔案內容"})
+                    return
+                try:
+                    songs_dir = SONGS_DIR.resolve()
+                    base = (songs_dir / slug).resolve()
+                    base.relative_to(songs_dir)
+                    base.mkdir(parents=True, exist_ok=True)
+                    (base / "muscriptor.mid").write_bytes(base64.b64decode(b64))
+                    pipe = [PYTHON, str(TOOLS_DIR / "pipeline.py"), slug]
+                    subprocess.run([*pipe, "--step", "analyze"], check=False, cwd=str(ROOT_DIR))
+                    subprocess.run([*pipe, "--step", "game", "--no-gui"], check=False, cwd=str(ROOT_DIR))
+                    self._json(200, {"ok": True, "slug": slug})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/run":
                 slug = str(body.get("slug") or "").strip()

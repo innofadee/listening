@@ -80,7 +80,7 @@ HTML_PAGE = """<!DOCTYPE html>
       margin: 0;
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      font-family: "Noto Sans", "Noto Sans CJK TC", "Noto Sans TC", "Noto Color Emoji", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       display: flex;
       flex-direction: column;
       height: 100vh;
