@@ -1,26 +1,22 @@
 #!/usr/bin/env python3
 """
-Unified 7-step Audio-to-Lead-Sheet pipeline for Listening.
+Unified Audio-to-Lead-Sheet pipeline for Listening.
 
 Each new song gets its own isolated workspace under `songs/<slug>/`:
   songs/<slug>/
     source.wav                  (Step 1: fetch — full mix, 44.1kHz stereo)
-    vocals.wav / no_vocals.wav  (Step 2: separate — OPTIONAL htdemucs_ft for GAME & ear monitoring)
+    vocals.wav / no_vocals.wav  (Step 2: separate — OPTIONAL htdemucs_ft for ear monitoring)
     muscriptor.mid              (Step 3: muscriptor — local GPU transcription on ORIGINAL source.wav!)
     <slug>.analysis.json / .md  (Step 4: analyze — key, BPM, chords, sections, repeats)
-    <slug>-bars.json / .md      (Step 5: bars — bar_sheet.py on port 8765 for rough lyric alignment)
-    <slug>-GAME.musicxml        (Step 6: game — GAME v1.0.3 (yue) + cross_ref.py -> piano_roll.py on 8767)
-    <slug>-pianoroll.json       (Step 6: interactive ear editing, chords, lyrics, Intro/Interlude)
-    <slug>-FINAL.musicxml/.pdf  (Step 7: finalize — finalize_gui.py on 8768 -> Volta repeats & PDF)
+    <slug>-pianoroll.json       (Step 5: game — Piano Roll interactive editor on 8767)
+    <slug>-FINAL.musicxml/.pdf  (exported directly from Piano Roll)
 
 Examples:
   python tools/pipeline.py my-song --step fetch --url "https://www.youtube.com/watch?v=..."
   python tools/pipeline.py my-song --step muscriptor
   python tools/pipeline.py my-song --step analyze
-  python tools/pipeline.py my-song --step separate     # optional, for GAME + vocal waveform
-  python tools/pipeline.py my-song --step bars         # opens bar_sheet.py on 8765
-  python tools/pipeline.py my-song --step game         # runs GAME + xref + opens piano_roll.py on 8767
-  python tools/pipeline.py my-song --step finalize     # opens finalize_gui.py on 8768
+  python tools/pipeline.py my-song --step separate     # optional, for vocal waveform
+  python tools/pipeline.py my-song --step game         # builds state & opens piano_roll.py on 8767
 """
 
 from __future__ import annotations
@@ -300,25 +296,6 @@ def step_analyze(p: dict[str, Path]) -> None:
     run_cmd([PYTHON, str(TOOLS_DIR / "analyze_skeleton.py"), str(p["midi"]), "-o", str(p["analysis_prefix"])])
 
 
-def step_bars(p: dict[str, Path], port: int, open_gui: bool = True) -> None:
-    if not p["analysis_json"].exists():
-        raise SystemExit(f"Missing {p['analysis_json']}. Run --step analyze first.")
-    if not p["bars_json"].exists():
-        voc = rel_to_root(p["vocals_wav"]) if p["vocals_wav"].exists() else rel_to_root(p["source_wav"])
-        inst = rel_to_root(p["inst_wav"]) if p["inst_wav"].exists() else rel_to_root(p["source_wav"])
-        run_cmd([
-            PYTHON, str(TOOLS_DIR / "analysis_to_bars.py"),
-            str(p["analysis_json"]),
-            "-o", str(p["bars_json"]),
-            "--title", p["dir"].name,
-            "--mix", rel_to_root(p["source_wav"]),
-            "--vocals", voc,
-            "--accompaniment", inst,
-        ])
-    if open_gui:
-        run_cmd([PYTHON, str(TOOLS_DIR / "bar_sheet.py"), str(p["bars_json"]), "--port", str(port)])
-
-
 def _attach_bar_lyrics_to_voice(state: dict, bars_json: Path) -> int:
     """Mark skyline lead `voice` notes as isLead=True, and attach per-bar lyrics when `*-bars.json` exists."""
     # ALWAYS mark skyline (highest note per onset cluster) on voice track as isLead=True
@@ -498,25 +475,13 @@ def step_game(p: dict[str, Path], start_bar: int, end_bar: int, port: int, open_
         ])
 
 
-def step_finalize(p: dict[str, Path], port: int) -> None:
-    if not p["pianoroll_json"].exists():
-        raise SystemExit(f"Missing {p['pianoroll_json']}. Run --step game first.")
-    run_cmd([
-        PYTHON, str(TOOLS_DIR / "finalize_gui.py"),
-        "--state", str(p["pianoroll_json"]),
-        "--lyrics-md", str(p["lyrics_md"]),
-        "--output", str(p["final_xml"]),
-        "--port", str(port),
-    ])
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Listening 7-step Audio-to-Lead-Sheet pipeline")
+    parser = argparse.ArgumentParser(description="Listening Audio-to-Lead-Sheet pipeline")
     parser.add_argument("slug", help="Song folder slug under songs/<slug>/")
     parser.add_argument(
         "--step",
         required=True,
-        choices=["auto", "fetch", "separate", "muscriptor", "voice", "fast", "analyze", "bars", "game", "finalize"],
+        choices=["auto", "fetch", "separate", "muscriptor", "voice", "fast", "analyze", "game"],
     )
     parser.add_argument("--with-separate", action="store_true", help="Include optional htdemucs_ft separation in --step auto")
     parser.add_argument("--url", help="YouTube URL for --step fetch")
@@ -525,7 +490,7 @@ def main() -> int:
     parser.add_argument("--end-bar", type=int, default=0)
     parser.add_argument("--no-gui", action="store_true")
     parser.add_argument("--use-game", action="store_true", help="Overlay GAME vocal transcription (default: pure MuScriptor + bar lyrics)")
-    parser.add_argument("--port", type=int, default=0, help="Override default port (bars=8765, game=8767, finalize=8768)")
+    parser.add_argument("--port", type=int, default=0, help="Override default port (game=8767)")
     args = parser.parse_args()
 
     p = song_paths(args.slug)
@@ -551,7 +516,7 @@ def main() -> int:
                 step_separate(p)
             else:
                 print("=== [4/4] vocals.wav already exists — skipping ===")
-        print("✓ Auto preparation complete! Ready for Step 5 (Bar Sheet).")
+        print("✓ Auto preparation complete! Ready for Piano Roll.")
     elif args.step == "fetch":
         step_fetch(p, args.url, args.audio)
     elif args.step == "fast":
@@ -564,12 +529,8 @@ def main() -> int:
         step_voice(p)
     elif args.step == "analyze":
         step_analyze(p)
-    elif args.step == "bars":
-        step_bars(p, args.port or 8765, open_gui=not args.no_gui)
     elif args.step == "game":
         step_game(p, args.start_bar, args.end_bar, args.port or 8767, open_gui=not args.no_gui, use_game=args.use_game)
-    elif args.step == "finalize":
-        step_finalize(p, args.port or 8768)
     return 0
 
 

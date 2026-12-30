@@ -180,7 +180,7 @@ class PostprocessTests(unittest.TestCase):
             ],
         }
         refined, stats = refine_pianoroll_state(state, min_dur=0.08)
-        self.assertEqual(stats["layer"], "game")
+        self.assertEqual(stats["layer"], "lead")
         self.assertEqual(stats["before"], 5)
         self.assertEqual(stats["after"], 4)
         self.assertEqual(stats["removed"], 1)

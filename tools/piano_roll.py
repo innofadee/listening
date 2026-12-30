@@ -27,8 +27,6 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import mido
-
 from listening.musicxml_builder import write_musicxml
 from listening.postprocess import (
     apply_backing_beat_shift,
@@ -53,7 +51,6 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(ROOT_DIR / "tools"))
 from listening.paths import get_data_dir, get_songs_dir, get_venv_dir, open_folder_in_file_manager, resolve_audio_path  # noqa: E402
-from muscriptor_to_musicxml import compute_symbolic_chords, read_track_notes_beats  # noqa: E402
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -2129,6 +2126,7 @@ HTML_PAGE = """<!DOCTYPE html>
         el.style.background = done ? 'rgba(166,227,161,0.18)' : 'var(--panel-2)';
         el.style.color = done ? '#a6e3a1' : 'var(--muted)';
       });
+      const job = st.job || {};
       const setupBtn = document.getElementById('pmSetupMlBtn');
       const hintEl = document.getElementById('pmNextHint');
       const mlReady = st.mlReady !== false;
@@ -2150,7 +2148,6 @@ HTML_PAGE = """<!DOCTYPE html>
         }
       }
 
-      const job = st.job || {};
       const badge = document.getElementById('pmJobBadge');
       const cancelBtn = document.getElementById('pmCancelBtn');
       const progWrap = document.getElementById('pmProgWrap');
@@ -2550,6 +2547,9 @@ def _load_lyrics_units_simple(lyrics_path: Path) -> list[str]:
 
 
 def build_initial_state(mid_path: Path, lyrics_path: Path | None, key_fifths: int = -1) -> dict:
+    import mido
+    from muscriptor_to_musicxml import compute_symbolic_chords, read_track_notes_beats
+
     mid = mido.MidiFile(str(mid_path))
     tpb = mid.ticks_per_beat
     bpm = 124.0
@@ -3256,10 +3256,7 @@ def make_handler(state_path: Path | None, out_xml: Path | None):
                         pass
                 if vals:
                     gpu_pct = max(vals)
-                ml_ready = (
-                    (get_venv_dir(ROOT_DIR) / "bin" / "muscriptor").exists()
-                    or (Path.home() / ".local" / "share" / "listening" / "venv" / "bin" / "muscriptor").exists()
-                )
+                ml_ready = (get_venv_dir(ROOT_DIR) / "bin" / "muscriptor").exists()
                 self._json(200, {
                     "songs": list_songs(songs_dir),
                     "currentSlug": cur_slug,
@@ -3616,14 +3613,31 @@ def main() -> int:
             rebuild=args.rebuild,
         )
     else:
-        data_dir = get_data_dir(ROOT_DIR)
-        midi_path = args.midi or (data_dir / "_work" / "On-The-Frontline.mid")
-        args.state = args.state or (data_dir / "output" / "On-The-Frontline-pianoroll.json")
-        args.output = args.output or (data_dir / "output" / "On-The-Frontline-pianoroll.musicxml")
-        if args.rebuild or not args.state.exists():
-            args.state.parent.mkdir(parents=True, exist_ok=True)
-            init_data = build_initial_state(midi_path, args.lyrics, key_fifths=args.key_fifths)
-            args.state.write_text(json.dumps(init_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        state_p = args.state.resolve() if args.state else None
+        out_xml = args.output.resolve() if args.output else None
+        if args.midi is not None:
+            data_dir = get_data_dir(ROOT_DIR)
+            state_p = state_p or (data_dir / "output" / f"{args.midi.stem}-pianoroll.json")
+            out_xml = out_xml or state_p.with_name(state_p.name.replace("-pianoroll.json", "-FINAL.musicxml"))
+            if args.rebuild or not state_p.exists():
+                state_p.parent.mkdir(parents=True, exist_ok=True)
+                init_data = build_initial_state(args.midi, args.lyrics, key_fifths=args.key_fifths)
+                state_p.write_text(json.dumps(init_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        elif state_p is None or not state_p.exists():
+            songs_dir = get_songs_dir(ROOT_DIR)
+            cands = (
+                sorted(songs_dir.glob("*/*-pianoroll.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+                if songs_dir.exists()
+                else []
+            )
+            if cands:
+                state_p = cands[0].resolve()
+                out_xml = out_xml or state_p.with_name(state_p.name.replace("-pianoroll.json", "-FINAL.musicxml"))
+            else:
+                state_p, out_xml = None, None
+        elif out_xml is None:
+            out_xml = state_p.with_name(state_p.name.replace("-pianoroll.json", "-FINAL.musicxml"))
+        args.state, args.output = state_p, out_xml
 
     url = f"http://127.0.0.1:{args.port}/"
     try:

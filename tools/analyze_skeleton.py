@@ -6,7 +6,7 @@ Step 3 + Step 4: Analyze a multi-track MuScriptor MIDI skeleton:
 - Self-similarity repetition detection & heuristic section labels
   (Intro, Verse, Pre-Chorus, Chorus, Bridge, Instrumental, Outro)
 - Outputs:
-    <output>.analysis.json  (machine-readable for bar_sheet / piano_roll / MusicXML)
+    <output>.analysis.json  (machine-readable for piano_roll / MusicXML)
     <output>.analysis.md    (human-readable song map with chord progressions)
 """
 

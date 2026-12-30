@@ -5,7 +5,7 @@ Convert a multi-track MuScriptor MIDI file into a Singphony/MuseScore-ready Musi
 - Computes accurate symbolic chords from bass + guitar + strings + piano tracks
 - Extracts monophonic lead vocal (skyline default) from the `voice` track
 - Saves overlapping harmony candidates to `<output>.candidates.json` so
-  `tools/score_editor.py` lets you click & LISTEN to pick the true lead pitch
+  `tools/piano_roll.py` lets you click & LISTEN to pick the true lead pitch
 """
 
 from __future__ import annotations
