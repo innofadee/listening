@@ -47,6 +47,7 @@ def song_paths(slug: str) -> dict[str, Path]:
         "vocals_wav": base / "demucs" / "htdemucs_ft" / "source" / "vocals.wav",
         "inst_wav": base / "demucs" / "htdemucs_ft" / "source" / "no_vocals.wav",
         "midi": base / "muscriptor.mid",
+        "voice_midi": base / "voice.mid",
         "analysis_prefix": base / slug,
         "analysis_json": base / f"{slug}.analysis.json",
         "bars_json": base / f"{slug}-bars.json",
@@ -192,8 +193,94 @@ def step_muscriptor(p: dict[str, Path]) -> None:
         raise SystemExit(f"Missing {p['source_wav']}. Run --step fetch first.")
     musc = str(ROOT_DIR / ".venv" / "bin" / "muscriptor")
     # ALWAYS transcribe the untouched full mix source.wav (never separated stems!)
-    run_in_nix([musc, "transcribe", str(p["source_wav"]), "--output", str(p["midi"])])
-    print(f"✓ Saved MIDI skeleton: {p['midi']}")
+    # Use `large` in bfloat16 (CPU-first loading patch in _work/muscriptor fits 8GB VRAM).
+    run_in_nix([
+        musc, "transcribe", str(p["source_wav"]),
+        "--model", "large", "--dtype", "bfloat16",
+        "--output", str(p["midi"]),
+    ])
+    print(f"✓ Saved MIDI skeleton (large/bfloat16): {p['midi']}")
+
+
+def step_voice(p: dict[str, Path]) -> None:
+    """Run MuScriptor-large with `--instruments voice` on full mix for ~100% vocal recall,
+    and merge its skyline lead notes into `<slug>-pianoroll.json` (preserving chords/backing)."""
+    if not p["source_wav"].exists():
+        raise SystemExit(f"Missing {p['source_wav']}. Run --step fetch first.")
+    musc = str(ROOT_DIR / ".venv" / "bin" / "muscriptor")
+    run_in_nix([
+        musc, "transcribe", str(p["source_wav"]),
+        "--instruments", "voice",
+        "--model", "large", "--dtype", "bfloat16",
+        "--output", str(p["voice_midi"]),
+    ])
+    print(f"✓ Saved voice-only MIDI (large/bfloat16): {p['voice_midi']}")
+    # Merge voice track into pianoroll.json if it exists
+    if p["pianoroll_json"].exists():
+        import mido
+        mid = mido.MidiFile(str(p["voice_midi"]))
+        tpb = mid.ticks_per_beat
+        state = json.loads(p["pianoroll_json"].read_text(encoding="utf-8"))
+        bpm = float(state.get("bpm") or 120.0)
+        v_bpm = bpm
+        for tr in mid.tracks:
+            for msg in tr:
+                if msg.type == "set_tempo":
+                    v_bpm = round(mido.tempo2bpm(msg.tempo), 2)
+                    break
+        raw_v: list[dict] = []
+        for tr in mid.tracks:
+            tick = 0
+            active: dict[int, list[int]] = {}
+            for msg in tr:
+                tick += msg.time
+                if msg.type == "note_on" and msg.velocity > 0:
+                    active.setdefault(msg.note, []).append(tick)
+                elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
+                    if active.get(msg.note):
+                        st = active[msg.note].pop(0)
+                        if tick > st:
+                            sb = (st / tpb) * (bpm / v_bpm)
+                            eb = (tick / tpb) * (bpm / v_bpm)
+                            raw_v.append({"startBeat": sb, "endBeat": eb, "midi": int(msg.note)})
+        raw_v.sort(key=lambda x: (x["startBeat"], -x["midi"]))
+        groups: list[list[dict]] = []
+        for n in raw_v:
+            if groups and abs(n["startBeat"] - groups[-1][0]["startBeat"]) <= 0.18:
+                groups[-1].append(n)
+            else:
+                groups.append([n])
+        next_id = max((int(n.get("id") or 0) for n in state.get("notes", [])), default=0) + 1
+        sky_notes: list[dict] = []
+        for grp in groups:
+            grp.sort(key=lambda x: -x["midi"])
+            top = grp[0]
+            sky_notes.append({
+                "id": next_id,
+                "layer": "voice",
+                "midi": top["midi"],
+                "startBeat": round(top["startBeat"], 3),
+                "endBeat": round(max(top["startBeat"] + 0.125, top["endBeat"]), 3),
+                "isLead": True,
+                "lyric": "",
+            })
+            next_id += 1
+        # Replace old voice layer, keep backing/chords intact
+        others = [n for n in state.get("notes", []) if n.get("layer") != "voice"]
+        state["notes"] = sorted(others + sky_notes, key=lambda x: (float(x["startBeat"]), -int(x["midi"])))
+        sys.path.insert(0, str(ROOT_DIR))
+        from listening.postprocess import apply_backing_beat_shift, estimate_audio_beat_shift, fill_empty_chords
+        sh = estimate_audio_beat_shift(p["source_wav"], sky_notes, bpm)
+        if abs(sh) >= 1e-6:
+            apply_backing_beat_shift(state, sh)
+            print(f"  ✓ Auto-aligned voice/backing by {sh:+.2f} beats")
+        total_b = max(float(state.get("totalBeats") or 64.0), max((float(n["endBeat"]) for n in state["notes"]), default=64.0))
+        filled, fc = fill_empty_chords(state.get("chords") or [], total_b)
+        if fc > 0:
+            state["chords"] = filled
+        p["pianoroll_json"].with_suffix(".json.voice.bak").write_bytes(p["pianoroll_json"].read_bytes())
+        p["pianoroll_json"].write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"✓ Merged {len(sky_notes)} voice-only lead notes into {p['pianoroll_json']}")
 
 
 def step_analyze(p: dict[str, Path]) -> None:
@@ -222,19 +309,8 @@ def step_bars(p: dict[str, Path], port: int, open_gui: bool = True) -> None:
 
 
 def _attach_bar_lyrics_to_voice(state: dict, bars_json: Path) -> int:
-    """Attach user-aligned per-bar lyrics from *-bars.json onto skyline lead voice notes."""
-    if not bars_json.exists():
-        return 0
-    bd = json.loads(bars_json.read_text(encoding="utf-8"))
-    if bd.get("barOffsetSec"):
-        state["audioOffsetSec"] = float(bd["barOffsetSec"])
-    if bd.get("bpm"):
-        state["bpm"] = float(bd["bpm"])
-
-    # Simple syllable tokenizer (CJK char or ASCII word)
-    import re
-    placed = 0
-    # Mark skyline (highest note per onset cluster) on voice track as isLead=True
+    """Mark skyline lead `voice` notes as isLead=True, and attach per-bar lyrics when `*-bars.json` exists."""
+    # ALWAYS mark skyline (highest note per onset cluster) on voice track as isLead=True
     voice_notes = sorted([n for n in state["notes"] if n.get("layer") == "voice"], key=lambda x: (x["startBeat"], -x["midi"]))
     groups: list[list[dict]] = []
     for n in voice_notes:
@@ -247,8 +323,22 @@ def _attach_bar_lyrics_to_voice(state: dict, bars_json: Path) -> int:
         grp.sort(key=lambda x: -x["midi"])
         for gi, gn in enumerate(grp):
             gn["isLead"] = (gi == 0)
-            gn["lyric"] = ""
+            gn.setdefault("lyric", "")
         lead_notes.append(grp[0])
+
+    if not bars_json.exists():
+        return 0
+    bd = json.loads(bars_json.read_text(encoding="utf-8"))
+    if bd.get("barOffsetSec"):
+        state["audioOffsetSec"] = float(bd["barOffsetSec"])
+    if bd.get("bpm"):
+        state["bpm"] = float(bd["bpm"])
+
+    # Simple syllable tokenizer (CJK char or ASCII word)
+    import re
+    placed = 0
+    for gn in lead_notes:
+        gn["lyric"] = ""
 
     for b in bd.get("bars") or []:
         txt = (b.get("lyric") or "").strip()
@@ -349,7 +439,7 @@ def _build_pianoroll_state(p: dict[str, Path], start_bar: int, use_game: bool = 
                         "midi": midi,
                         "startBeat": round(bar_offset + m_idx * 4.0 + beat, 3),
                         "endBeat": round(bar_offset + m_idx * 4.0 + beat + dur, 3),
-                        "isLead": True,
+                        "isLead": False,
                         "lyric": lyric,
                     })
                     next_id += 1
@@ -357,34 +447,37 @@ def _build_pianoroll_state(p: dict[str, Path], start_bar: int, use_game: bool = 
                     beat += dur
 
     state["notes"].sort(key=lambda x: (x["startBeat"], -x["midi"]))
+    # Auto-align MuScriptor MIDI layers & chords directly to source.wav onset envelope (no GAME needed)
+    voice_ns = [n for n in state["notes"] if n.get("layer") == "voice"]
+    game_ns = [n for n in state["notes"] if n.get("layer") == "game"]
+    sys.path.insert(0, str(ROOT_DIR))
+    from listening.postprocess import (
+        apply_backing_beat_shift,
+        estimate_audio_beat_shift,
+        estimate_backing_beat_shift,
+        fill_empty_chords,
+    )
+    shift = 0.0
+    if game_ns and voice_ns:
+        shift = estimate_backing_beat_shift(game_ns, voice_ns)
+    elif p["source_wav"].exists() and state["notes"]:
+        shift = estimate_audio_beat_shift(p["source_wav"], state["notes"], float(state.get("bpm") or 120.0))
+    if abs(shift) >= 1e-6:
+        shifted_cnt = apply_backing_beat_shift(state, shift)
+        print(f"  ✓ Auto-aligned MuScriptor MIDI & chords by {shift:+.2f} beats ({shifted_cnt} notes)")
     state["totalBeats"] = max(state.get("totalBeats", 64.0), max((n["endBeat"] for n in state["notes"]), default=64.0))
+    filled_chords, chords_filled = fill_empty_chords(state.get("chords") or [], state["totalBeats"])
+    if chords_filled > 0:
+        state["chords"] = filled_chords
+        print(f"  ✓ Auto-filled {chords_filled} empty chord bar(s)")
     p["pianoroll_json"].write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"✓ Built Piano Roll state: {p['pianoroll_json']} ({len(state['notes'])} notes)")
 
 
 def step_game(p: dict[str, Path], start_bar: int, end_bar: int, port: int, open_gui: bool = True, use_game: bool = False) -> None:
-    if not p["bars_json"].exists():
-        raise SystemExit(f"Missing {p['bars_json']}. Run --step bars first.")
-    if use_game:
-        cmd = [
-            PYTHON, str(TOOLS_DIR / "game_bars.py"),
-            str(p["bars_json"]),
-            "--start-bar", str(start_bar),
-            "-o", str(p["game_xml"]),
-        ]
-        if end_bar > 0:
-            cmd.extend(["--end-bar", str(end_bar)])
-        run_in_nix(cmd)
-        if p["midi"].exists():
-            run_cmd([
-                PYTHON, str(TOOLS_DIR / "cross_ref.py"),
-                "--game-xml", str(p["game_xml"]),
-                "--midi", str(p["midi"]),
-                "--bars-json", str(p["bars_json"]),
-                "--start-bar", str(start_bar),
-                "-o", str(p["xref_prefix"]),
-            ])
-    _build_pianoroll_state(p, start_bar, use_game=use_game)
+    if not p["bars_json"].exists() and not p["midi"].exists():
+        raise SystemExit(f"Missing {p['midi']}. Run --step muscriptor first.")
+    _build_pianoroll_state(p, start_bar, use_game=False)
     if open_gui:
         run_cmd([
             PYTHON, str(TOOLS_DIR / "piano_roll.py"),
@@ -412,7 +505,7 @@ def main() -> int:
     parser.add_argument(
         "--step",
         required=True,
-        choices=["auto", "fetch", "separate", "muscriptor", "fast", "analyze", "bars", "game", "finalize"],
+        choices=["auto", "fetch", "separate", "muscriptor", "voice", "fast", "analyze", "bars", "game", "finalize"],
     )
     parser.add_argument("--with-separate", action="store_true", help="Include optional htdemucs_ft separation in --step auto")
     parser.add_argument("--url", help="YouTube URL for --step fetch")
@@ -456,6 +549,8 @@ def main() -> int:
         step_separate(p)
     elif args.step == "muscriptor":
         step_muscriptor(p)
+    elif args.step == "voice":
+        step_voice(p)
     elif args.step == "analyze":
         step_analyze(p)
     elif args.step == "bars":

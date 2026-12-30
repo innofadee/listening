@@ -28,6 +28,15 @@ from pathlib import Path
 import mido
 
 from listening.musicxml_builder import write_musicxml
+from listening.postprocess import (
+    apply_backing_beat_shift,
+    apply_repeat_consensus,
+    clean_melody_notes,
+    compute_vocal_range,
+    estimate_audio_beat_shift,
+    estimate_backing_beat_shift,
+    fill_empty_chords,
+)
 from listening.transcription import (
     ChordEvent,
     NoteEvent,
@@ -50,19 +59,21 @@ HTML_PAGE = """<!DOCTYPE html>
   <title>Listening Piano Roll 編曲與填詞工作台</title>
   <style>
     :root {
-      --bg: #101218;
-      --panel: #181c26;
-      --panel-2: #222735;
-      --border: rgba(255,255,255,0.10);
-      --text: #eef2f9;
-      --muted: #93a0b8;
-      --cyan: #22d3ee;
-      --green: #34d399;
-      --pink: #f472b6;
-      --orange: #fb923c;
-      --violet: #a78bfa;
-      --amber: #fbbf24;
-      --red: #f87171;
+      /* Catppuccin Mocha (Blue) — matches ~/nixos theme */
+      --bg: #1e1e2e;
+      --panel: #181825;
+      --panel-2: #313244;
+      --border: rgba(205,214,244,0.12);
+      --text: #cdd6f4;
+      --muted: #a6adc8;
+      --blue: #89b4fa;
+      --cyan: #89dceb;
+      --green: #a6e3a1;
+      --pink: #f5c2e7;
+      --orange: #fab387;
+      --violet: #cba6f7;
+      --amber: #f9e2af;
+      --red: #f38ba8;
     }
     * { box-sizing: border-box; }
     body {
@@ -232,7 +243,10 @@ HTML_PAGE = """<!DOCTYPE html>
       <label style="font-size:0.76rem;color:var(--muted);">偏移 <input id="audioOffIn" type="number" step="0.01" value="0" style="width:58px;padding:3px 5px;" /></label>
     </div>
     <div class="row">
+      <button id="projectBtn" title="切換歌曲、匯入 YouTube / 音檔、建立骨架（取消／命名）">📁 專案</button>
+      <button id="lyricsModalBtn" title="編輯歌詞原稿 (lyrics.md) 並一鍵自動填入主唱音符">📝 歌詞</button>
       <button id="mixerBtn" title="開啟／收合迷你混音器">🎛 混音</button>
+      <button id="autoRefineBtn" title="自動校正主唱軌：鬼音過濾、音域八度修正、調性/和弦 Viterbi 平滑與重複段多數決">✨ 自動校正</button>
       <button class="save" id="saveBtn">💾 儲存</button>
       <button class="export" id="exportBtn">🎼 匯出 PDF</button>
     </div>
@@ -246,9 +260,8 @@ HTML_PAGE = """<!DOCTYPE html>
         <button id="mixAllOnBtn" style="padding:2px 6px;font-size:0.72rem;">全顯</button>
       </div>
     </div>
-    <div class="mix-row"><span>原曲/音訊</span><input id="mixVolAudio" type="range" min="0" max="1" step="0.05" value="1" /></div>
-    <div class="mix-row"><span style="color:#4ade80;">GAME</span><input id="mixVolGame" type="range" min="0" max="2" step="0.1" value="1" /></div>
-    <div class="mix-row"><span style="color:#22d3ee;">MuScriptor</span><input id="mixVolVoice" type="range" min="0" max="2" step="0.1" value="1" /></div>
+    <div class="mix-row"><span>原曲/音訊</span><input id="mixVolAudio" type="range" min="0" max="1" step="0.01" value="0.12" /></div>
+    <div class="mix-row"><span style="color:#89dceb;">MuScriptor</span><input id="mixVolVoice" type="range" min="0" max="2" step="0.1" value="1" /></div>
     <div class="mix-row"><span style="color:#fbbf24;">✨ 建議</span><input id="mixVolSug" type="range" min="0" max="2" step="0.1" value="1" /></div>
     <div class="mix-row"><span style="color:#f472b6;">結他</span><input id="mixVolGuitar" type="range" min="0" max="2" step="0.1" value="1" /></div>
     <div class="mix-row"><span style="color:#fb923c;">Bass</span><input id="mixVolBass" type="range" min="0" max="2" step="0.1" value="1" /></div>
@@ -256,10 +269,93 @@ HTML_PAGE = """<!DOCTYPE html>
     <div style="font-size:0.72rem;color:var(--muted);margin-top:6px;">提示：點上方尺規的和弦字即可直接修改／刪除和弦</div>
   </div>
 
-  <div id="exportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.62);z-index:80;align-items:center;justify-content:center;">
-    <div style="width:min(620px,94vw);background:#171b26;border:1px solid rgba(255,255,255,0.16);border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.55);">
+  <div id="lyricsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:86;align-items:center;justify-content:center;">
+    <div style="width:min(640px,94vw);background:#181825;border:1px solid var(--border);border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.58);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong style="font-size:1rem;color:var(--blue);">📝 歌詞原稿與一鍵自動填詞（lyrics.md）</strong>
+        <button id="lmCloseBtn" style="padding:3px 9px;">✕</button>
+      </div>
+      <div style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">
+        貼上歌詞後按「⚡ 自動填詞」，會自動把中文拆單字、英文留整字（略過標題與標點），從<strong>目前選取的音符</strong>（未選則從第一顆主唱音）依序填入。可用 <code>Ctrl+Z</code> 復原，並搭配 <code>⇤ / ⇥</code> 微調。
+      </div>
+      <textarea id="lmTextIn" placeholder="貼上完整歌詞（可保留標點與 # 段落標題，匯出 PDF 時會自動補回標點）..." style="width:100%;min-height:220px;background:#11111b;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:10px 12px;font-size:0.9rem;line-height:1.55;resize:vertical;font-family:inherit;user-select:text;"></textarea>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;justify-content:space-between;align-items:center;">
+        <button id="lmClearBtn" class="danger">清空主唱歌詞</button>
+        <div class="row" style="gap:8px;">
+          <button id="lmSaveBtn">💾 儲存 lyrics.md</button>
+          <button id="lmAutoFillBtn" class="save">⚡ 自動填詞</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="projectModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:85;align-items:center;justify-content:center;">
+    <div style="width:min(680px,95vw);background:#171b26;border:1px solid rgba(255,255,255,0.16);border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.58);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <strong style="font-size:1rem;color:#bfdbfe;">🎼 最終匯出設定（MusicXML + PDF）</strong>
+        <strong style="font-size:1rem;color:#bfdbfe;">📁 專案管理與匯入</strong>
+        <button id="pmCloseBtn" style="padding:3px 9px;">✕</button>
+      </div>
+      <div class="row" style="margin-bottom:10px;justify-content:space-between;">
+        <div class="row">
+          <label style="font-size:0.8rem;color:var(--muted);">目前歌曲</label>
+          <select id="pmSongSel" style="min-width:190px;"></select>
+          <button id="pmOpenSongBtn">開啟</button>
+          <button id="pmOpenFolderBtn" title="使用檔案總管 (luciole) 開啟專案資料夾 (Ctrl+O)">📂 開啟資料夾</button>
+        </div>
+        <div class="row" style="gap:8px;">
+          <span id="pmGpuBadge" style="font-size:0.74rem;padding:2px 8px;border-radius:999px;background:rgba(137,180,250,0.16);color:#89b4fa;">GPU –</span>
+          <span id="pmJobBadge" style="font-size:0.75rem;color:var(--muted);">待命中</span>
+        </div>
+      </div>
+      <div id="pmStepBadges" class="row" style="margin-bottom:6px;gap:6px;font-size:0.74rem;">
+        <span id="pmB_fetch" style="padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);">1 音訊</span>
+        <span id="pmB_muscriptor" style="padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);">2 MuScriptor</span>
+        <span id="pmB_analyze" style="padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);">3 分析</span>
+        <span id="pmB_separate" style="padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);">4 分離人聲</span>
+        <span id="pmB_roll" style="padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);">5 Piano Roll</span>
+      </div>
+      <div id="pmNextHint" style="margin-bottom:10px;padding:6px 10px;border-radius:8px;background:rgba(137,180,250,0.12);border:1px solid rgba(137,180,250,0.28);font-size:0.78rem;color:#cdd6f4;">💡 下一步建議：載入歌曲後會自動提示該按哪一顆按鈕。</div>
+      <div id="pmProgWrap" style="display:none;margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;font-size:0.76rem;color:#f9e2af;margin-bottom:4px;">
+          <span id="pmProgText">處理中...</span>
+          <span id="pmProgPct"></span>
+        </div>
+        <div style="height:8px;border-radius:999px;background:rgba(205,214,244,0.10);overflow:hidden;">
+          <div id="pmProgBar" style="height:100%;width:15%;background:linear-gradient(90deg,#89b4fa,#a6e3a1);border-radius:999px;transition:width 0.35s ease;"></div>
+        </div>
+      </div>
+      <div style="background:#11111b;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+        <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px;">1. 匯入 YouTube 連結或本地音檔（點擊後會彈出視窗命名專案）</div>
+        <div class="row">
+          <input id="pmUrlIn" placeholder="貼上 YouTube 連結或本地音檔路徑 (.mp3 / .wav / .mp4)" style="flex:1;min-width:240px;" />
+          <button class="save" id="pmFetchBtn">匯入音訊</button>
+        </div>
+      </div>
+      <div style="background:#11111b;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+        <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px;">2. 推薦順序：MuScriptor 吃原曲 →（選用）分離人聲提升波形與 F0/GAME → 重建 Piano Roll</div>
+        <div class="row">
+          <button id="pmAutoAllBtn" style="background:var(--blue);border-color:var(--blue);color:#11111b;">⚡ 一鍵補齊</button>
+          <button id="pmMuscBtn">MuScriptor + 分析</button>
+          <button id="pmVoiceBtn" title="使用 MuScriptor-large --instruments voice 專攻主唱（約 3–4 分鐘，100% Recall 實測）">🎤 人聲強化</button>
+          <button id="pmSepBtn">分離人聲 / 伴奏</button>
+          <button id="pmFastBtn">快速網格</button>
+          <button id="pmCancelBtn" class="danger" style="margin-left:auto;display:none;">✕ 取消執行</button>
+        </div>
+        <div class="row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:0.76rem;color:var(--muted);">
+          <span>弱 GPU 備案：</span>
+          <button id="pmOpenMuscWebBtn" title="在瀏覽器開啟 muscriptor.kyutai.org，將 source.wav 拖上去轉檔">🌐 開啟 MuScriptor 網頁</button>
+          <button id="pmImportMidBtn" title="匯入從網頁版下載的 .mid（自動存為 muscriptor.mid 並分析對齊）">📥 匯入 .mid</button>
+          <input id="pmImportMidIn" type="file" accept=".mid,.midi" style="display:none;" />
+        </div>
+      </div>
+      <div id="pmLog" style="background:#11111b;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.75rem;color:#cdd6f4;height:130px;overflow-y:auto;white-space:pre-wrap;">尚未執行任何工作。</div>
+    </div>
+  </div>
+
+  <div id="exportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.62);z-index:80;align-items:center;justify-content:center;">
+    <div style="width:min(740px,95vw);max-height:92vh;overflow-y:auto;background:#181825;border:1px solid var(--border);border-radius:14px;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.55);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <strong style="font-size:1rem;color:var(--blue);">🎼 最終匯出設定（MusicXML + PDF）</strong>
         <button id="expCloseBtn" style="padding:3px 9px;">✕</button>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;font-size:0.8rem;color:var(--muted);">
@@ -301,6 +397,13 @@ HTML_PAGE = """<!DOCTYPE html>
         <label style="display:flex;flex-direction:column;gap:3px;">略過重複止 <input id="expSkipEIn" type="number" min="1" value="86" /></label>
         <label style="display:flex;flex-direction:column;gap:3px;">2 房起 <input id="expE2SIn" type="number" min="1" value="87" /></label>
       </div>
+      <div style="margin-top:12px;background:#11111b;border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:0.8rem;">
+          <strong style="color:var(--blue);">📋 小節內容與歌詞預覽</strong>
+          <span id="expPreviewSummary" style="color:var(--muted);font-size:0.75rem;"></span>
+        </div>
+        <div id="expBarPreview" style="max-height:220px;overflow-y:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.76rem;line-height:1.5;"></div>
+      </div>
       <div style="display:flex;gap:8px;margin-top:14px;justify-content:flex-end;">
         <button id="expOpenMscoreBtn">📂 用 MuseScore 開啟</button>
         <button class="save" id="expConfirmBtn">✓ 確認匯出 MusicXML + PDF</button>
@@ -338,7 +441,6 @@ HTML_PAGE = """<!DOCTYPE html>
   <div class="selected-bar" style="border-top:1px solid var(--border);border-bottom:none;justify-content:space-between;">
     <div class="row">
       <button class="layer-btn voice active" data-layer="voice">MuScriptor</button>
-      <button class="layer-btn game active" data-layer="game">GAME</button>
       <button class="layer-btn suggested active" data-layer="suggested">✨ 建議</button>
       <button class="layer-btn guitar active" data-layer="guitar">結他</button>
       <button class="layer-btn bass active" data-layer="bass">Bass</button>
@@ -348,8 +450,8 @@ HTML_PAGE = """<!DOCTYPE html>
       <button id="scaleOnlyBtn" class="active" title="只顯示目前調性的音列（隱藏調外半音列）">🎼 調內音</button>
       <button id="selectAllLayersBtn" title="開啟後，框選會包含所有目前顯示中的樂器圖層（結他/Bass/鋼琴弦樂）">⬚ 框選全層</button>
       <button id="linkTailBtn" class="active" title="調整音符右緣時，自動連動相鄰下一顆音的起點（防重疊）">🧲 連動尾音</button>
-      <button id="gameBackBtn" title="將綠色 GAME 圖層整體往前移 0.5 拍">G◀−½</button>
-      <button id="gameFwdBtn" title="將綠色 GAME 圖層整體往後移 0.5 拍">G+½▶</button>
+      <button id="midiBackBtn" title="將所有 MuScriptor 伴奏／MIDI 圖層與和弦整體往前移 0.25 拍">M◀−¼</button>
+      <button id="midiFwdBtn" title="將所有 MuScriptor 伴奏／MIDI 圖層與和弦整體往後移 0.25 拍">M+¼▶</button>
       <button id="waveBackBeatBtn" title="波形／音訊第一拍往前移 1 拍">W◀−1拍</button>
       <button id="waveBackFineBtn" title="波形／音訊偏移微調 −0.02s">−.02</button>
       <button id="waveFwdFineBtn" title="波形／音訊偏移微調 +0.02s">+.02</button>
@@ -408,7 +510,7 @@ HTML_PAGE = """<!DOCTYPE html>
     let scaleOnly = true;
     let linkTail = true;
     let boxSelectAllLayers = false;
-    const mixerGains = { audio: 1.0, game: 1.0, voice: 1.0, suggested: 1.0, guitar: 1.0, bass: 1.0, other: 1.0 };
+    const mixerGains = { audio: 0.12, game: 1.0, voice: 1.0, suggested: 1.0, guitar: 1.0, bass: 1.0, other: 1.0 };
     const CHORD_NAME_TO_PC = { C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11 };
     function parseChordInput(label) {
       const s = (label || '').trim();
@@ -733,10 +835,10 @@ HTML_PAGE = """<!DOCTYPE html>
       const vh = viewport.clientHeight;
       const rightBeat = xToBeat(vw);
 
-      // 1. Piano keys column
+      // 1. Piano keys column (Catppuccin Mocha theme)
       const visMidis = getVisibleMidis();
       const tonicPc = getTonicPc();
-      kCtx.fillStyle = '#16181f';
+      kCtx.fillStyle = '#181825';
       kCtx.fillRect(0, 0, 58, vh);
       for (const m of visMidis) {
         const y = midiToY(m);
@@ -744,26 +846,28 @@ HTML_PAGE = """<!DOCTYPE html>
         const isTonic = (((m % 12) + 12) % 12) === tonicPc;
         const black = IS_BLACK[m % 12];
         if (scaleOnly) {
-          kCtx.fillStyle = isTonic ? '#dbeafe' : '#e5e7eb';
+          kCtx.fillStyle = isTonic ? '#89b4fa' : '#313244';
           kCtx.fillRect(0, y, 57, ROW_H - 1);
-          kCtx.fillStyle = isTonic ? '#1e3a8a' : '#111827';
+          kCtx.fillStyle = isTonic ? '#11111b' : '#cdd6f4';
           kCtx.font = isTonic ? 'bold 11px system-ui, sans-serif' : '10px system-ui, sans-serif';
           kCtx.fillText(midiToLabel(m), 6, y + ROW_H - 5);
         } else {
-          kCtx.fillStyle = black ? '#222631' : '#e5e7eb';
+          kCtx.fillStyle = isTonic
+            ? (black ? '#3b4a70' : '#586e9c')
+            : (black ? '#11111b' : '#45475a');
           kCtx.fillRect(0, y, black ? 38 : 57, ROW_H - 1);
-          if (m % 12 === 0 || m % 12 === 5) {
-            kCtx.fillStyle = '#111827';
-            kCtx.font = 'bold 10px system-ui, sans-serif';
+          if (m % 12 === 0 || m % 12 === 5 || isTonic) {
+            kCtx.fillStyle = (m % 12 === 0) ? '#89b4fa' : '#cdd6f4';
+            kCtx.font = (m % 12 === 0 || isTonic) ? 'bold 10px system-ui, sans-serif' : '10px system-ui, sans-serif';
             kCtx.fillText(midiToLabel(m), 5, y + ROW_H - 5);
           }
         }
       }
-      kCtx.fillStyle = '#181c26';
+      kCtx.fillStyle = '#181825';
       kCtx.fillRect(0, 0, 58, RULER_H);
 
       // 2. Roll background & horizontal lanes
-      rCtx.fillStyle = '#101218';
+      rCtx.fillStyle = '#1e1e2e';
       rCtx.fillRect(0, 0, vw, vh);
       for (const m of visMidis) {
         const y = midiToY(m);
@@ -1008,10 +1112,26 @@ HTML_PAGE = """<!DOCTYPE html>
       lyricIn.value = n.lyric || '';
     }
 
-    function setPlayheadBeat(b) {
+    function setPlayheadBeat(b, { fromLoopReset = false } = {}) {
       curBeat = Math.max(0, Math.min((data?.totalBeats || 400), b));
       const spb = 60.0 / (data?.bpm || 124);
-      player.currentTime = Math.max(0, curBeat * spb + audioOffsetSec);
+      // If user explicitly seeks outside an active loop, disable loop so it won't snap back
+      if (!fromLoopReset && loopOn && loopEndBeat > loopStartBeat && (curBeat < loopStartBeat || curBeat >= loopEndBeat)) {
+        loopOn = false;
+        const lb = document.getElementById('loopBtn');
+        if (lb) lb.classList.remove('active');
+        showToast('已跳出循環範圍（循環已關閉）');
+      }
+      if (audioCtx) {
+        playStartBeat = curBeat;
+        playStartCtx = audioCtx.currentTime;
+      }
+      if (audioOn) {
+        player.currentTime = Math.max(0, curBeat * spb + audioOffsetSec);
+        if (isPlaying && player.paused) {
+          player.play().catch(() => {});
+        }
+      }
       triggeredIds.clear();
       drawAll();
     }
@@ -1307,8 +1427,26 @@ HTML_PAGE = """<!DOCTYPE html>
       drawAll();
       showToast(`GAME 圖層已移動 ${deltaBeats > 0 ? '+' : ''}${deltaBeats} 拍（${count} 音）`);
     }
-    document.getElementById('gameBackBtn').addEventListener('click', () => shiftGameLayer(-0.5));
-    document.getElementById('gameFwdBtn').addEventListener('click', () => shiftGameLayer(0.5));
+    function shiftBackingLayers(deltaBeats) {
+      if (!data) return;
+      pushUndo();
+      let count = 0;
+      data.notes.forEach(n => {
+        if (n.layer !== 'game') {
+          n.startBeat = Number(Math.max(0, n.startBeat + deltaBeats).toFixed(3));
+          n.endBeat = Number(Math.max(n.startBeat + 0.05, n.endBeat + deltaBeats).toFixed(3));
+          count++;
+        }
+      });
+      (data.chords || []).forEach(c => {
+        c.startBeat = Number(Math.max(0, c.startBeat + deltaBeats).toFixed(3));
+        c.endBeat = Number(Math.max(c.startBeat + 0.25, c.endBeat + deltaBeats).toFixed(3));
+      });
+      drawAll();
+      showToast(`伴奏/MIDI 與和弦已移動 ${deltaBeats > 0 ? '+' : ''}${deltaBeats} 拍（${count} 音）`);
+    }
+    document.getElementById('midiBackBtn').addEventListener('click', () => shiftBackingLayers(-0.25));
+    document.getElementById('midiFwdBtn').addEventListener('click', () => shiftBackingLayers(0.25));
     document.getElementById('zoomOutBtn').addEventListener('click', () => {
       BEAT_W = Math.max(24, BEAT_W - 12);
       hspacer.style.width = `${Math.ceil((((data?.totalBeats || 420) + 12) * BEAT_W))}px`;
@@ -1489,11 +1627,7 @@ HTML_PAGE = """<!DOCTYPE html>
         curBeat = playStartBeat + ((audioCtx.currentTime - playStartCtx) * playbackSpeed) / spb;
       }
       if (loopOn && loopEndBeat > loopStartBeat && curBeat >= loopEndBeat) {
-        setPlayheadBeat(loopStartBeat);
-        triggeredIds.clear();
-        ensureAudioCtx();
-        playStartBeat = loopStartBeat;
-        playStartCtx = audioCtx.currentTime;
+        setPlayheadBeat(loopStartBeat, { fromLoopReset: true });
       }
       if (synthOn) {
         data.notes.forEach(n => {
@@ -1729,13 +1863,14 @@ HTML_PAGE = """<!DOCTYPE html>
       const open = panel.classList.toggle('open');
       e.target.classList.toggle('active', open);
     });
+    player.volume = mixerGains.audio;
     document.getElementById('mixVolAudio').addEventListener('input', (e) => {
       const v = parseFloat(e.target.value);
-      mixerGains.audio = isNaN(v) ? 1 : v;
+      mixerGains.audio = isNaN(v) ? 0.12 : v;
       player.volume = mixerGains.audio;
     });
     [
-      ['mixVolGame', 'game'], ['mixVolVoice', 'voice'], ['mixVolSug', 'suggested'],
+      ['mixVolVoice', 'voice'], ['mixVolSug', 'suggested'],
       ['mixVolGuitar', 'guitar'], ['mixVolBass', 'bass'], ['mixVolOther', 'other'],
     ].forEach(([elId, key]) => {
       document.getElementById(elId).addEventListener('input', (e) => {
@@ -1781,6 +1916,91 @@ HTML_PAGE = """<!DOCTYPE html>
       drawAll();
       showToast(`BPM 已調整為 ${data.bpm}`);
     });
+    function renderExportPreview() {
+      if (!data) return;
+      const box = document.getElementById('expBarPreview');
+      const sumEl = document.getElementById('expPreviewSummary');
+      if (!box || !sumEl) return;
+
+      const sBar = Math.max(1, parseInt(document.getElementById('expStartBarIn').value, 10) || 1);
+      const eBar = Math.max(sBar, parseInt(document.getElementById('expEndBarIn').value, 10) || 1);
+      const useVolta = expVoltaIn.checked;
+      const repS = parseInt(document.getElementById('expRepStartIn').value, 10) || 0;
+      const e1S = parseInt(document.getElementById('expE1SIn').value, 10) || 0;
+      const e1E = parseInt(document.getElementById('expE1EIn').value, 10) || 0;
+      const skS = parseInt(document.getElementById('expSkipSIn').value, 10) || 0;
+      const skE = parseInt(document.getElementById('expSkipEIn').value, 10) || 0;
+      const e2S = parseInt(document.getElementById('expE2SIn').value, 10) || 0;
+
+      const leads = (data.notes || []).filter(n => n.isLead || (n.lyric || '').trim());
+      const chords = data.chords || [];
+      let keptBars = 0, skippedBars = 0, totalNotes = 0, totalLyrics = 0;
+
+      const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const rowsHtml = [];
+      for (let b = sBar; b <= eBar; b++) {
+        const b0 = (b - 1) * 4, b1 = b * 4;
+        const barNotes = leads.filter(n => n.startBeat >= b0 - 0.02 && n.startBeat < b1 - 0.02)
+          .sort((a, c) => a.startBeat - c.startBeat);
+        const barChords = chords.filter(c => c.startBeat < b1 - 0.02 && c.endBeat > b0 + 0.02)
+          .map(c => c.label).filter(Boolean);
+        const uniqueChords = [...new Set(barChords)].join(' / ') || '–';
+        const lyrText = barNotes.map(n => (n.lyric || '').trim()).filter(Boolean).join('');
+
+        let tag = '';
+        let dim = false;
+        if (useVolta) {
+          if (b >= skS && b <= skE) { tag = '略過'; dim = true; skippedBars++; }
+          else {
+            keptBars++;
+            if (b === repS) tag = '||:';
+            else if (b === e1S) tag = '1.';
+            else if (b === e1E) tag = ':||';
+            else if (b === e2S) tag = '2.';
+          }
+        } else {
+          keptBars++;
+        }
+        if (!dim) {
+          totalNotes += barNotes.length;
+          totalLyrics += barNotes.filter(n => (n.lyric || '').trim()).length;
+        }
+        const tagBadge = tag
+          ? `<span style="padding:1px 6px;border-radius:999px;font-size:0.68rem;background:${dim ? 'rgba(243,139,168,0.18)' : 'rgba(137,180,250,0.2)'};color:${dim ? '#f38ba8' : '#89b4fa'};">${tag}</span>`
+          : '';
+        const lyrDisp = lyrText ? esc(lyrText) : (barNotes.length ? '<span style="color:#6c7086;">(無歌詞)</span>' : '<span style="color:#585b70;">(空 / 間奏)</span>');
+        rowsHtml.push(
+          `<div data-jump-bar="${b}" style="display:grid;grid-template-columns:52px 86px 42px 1fr 48px;gap:6px;align-items:center;padding:3px 6px;border-radius:5px;cursor:pointer;opacity:${dim ? '0.45' : '1'};border-bottom:1px solid rgba(205,214,244,0.06);">` +
+            `<span style="color:#89b4fa;font-weight:700;">M${String(b).padStart(3, '0')}</span>` +
+            `<span style="color:#f9e2af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(uniqueChords)}</span>` +
+            `<span style="color:#a6adc8;text-align:right;">${barNotes.length}音</span>` +
+            `<span style="color:#cdd6f4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${lyrDisp}</span>` +
+            `<span style="text-align:right;">${tagBadge}</span>` +
+          `</div>`
+        );
+      }
+      box.innerHTML = rowsHtml.join('') || '<div style="color:var(--muted);">沒有符合的小節範圍。</div>';
+      sumEl.textContent = `保留 ${keptBars} 小節${skippedBars ? `（略過 ${skippedBars}）` : ''} · ${totalNotes} 音 · ${totalLyrics} 詞`;
+      box.querySelectorAll('[data-jump-bar]').forEach(el => {
+        el.addEventListener('click', () => {
+          const bn = parseInt(el.getAttribute('data-jump-bar'), 10);
+          if (bn > 0) {
+            const beat = (bn - 1) * 4;
+            setPlayheadBeat(beat);
+            hscroll.scrollLeft = Math.max(0, (beat - 1) * BEAT_W);
+            exportModal.style.display = 'none';
+            showToast(`已跳至 M${String(bn).padStart(3, '0')}`);
+          }
+        });
+      });
+    }
+
+    ['expStartBarIn','expEndBarIn','expVoltaIn','expRepStartIn','expE1SIn','expE1EIn','expSkipSIn','expSkipEIn','expE2SIn'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', renderExportPreview);
+      if (el) el.addEventListener('change', renderExportPreview);
+    });
+
     document.getElementById('exportBtn').addEventListener('click', () => {
       if (!data) return;
       const totalBars = Math.max(1, Math.ceil((data.totalBeats || 64) / 4));
@@ -1790,6 +2010,7 @@ HTML_PAGE = """<!DOCTYPE html>
       document.getElementById('expStartBarIn').value = '1';
       document.getElementById('expEndBarIn').value = String(totalBars);
       exportModal.style.display = 'flex';
+      renderExportPreview();
     });
     document.getElementById('expConfirmBtn').addEventListener('click', async () => {
       if (!(await saveState())) return;
@@ -1827,6 +2048,328 @@ HTML_PAGE = """<!DOCTYPE html>
       const res = await resp.json();
       if (resp.ok) showToast('已交給 MuseScore 開啟');
       else showToast(res.error || '無法開啟 MuseScore', true);
+    });
+    document.getElementById('autoRefineBtn').addEventListener('click', async () => {
+      if (!data) return;
+      pushUndo();
+      showToast('正在自動校正主唱音軌（可按 Ctrl+Z 復原）...');
+      const resp = await fetch('/api/auto-refine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: data }),
+      });
+      const res = await resp.json();
+      if (resp.ok && res.ok) {
+        data.notes = res.notes;
+        selectedId = null;
+        selectedIds.clear();
+        drawAll();
+        showToast(
+          `✓ 自動校正 [${res.layer}]：${res.before}→${res.after} 音 | 移除 ${res.removed} 鬼音 | 修正 ${res.pitchChanged} 音高 | 重複投票 ${res.repeatVotesChanged} 處${res.midiShiftBeats ? ` | MIDI 對齊 ${res.midiShiftBeats > 0 ? '+' : ''}${res.midiShiftBeats} 拍` : ''}（Ctrl+Z 可復原）`
+        );
+      } else {
+        showToast(res.error || '自動校正失敗', true);
+      }
+    });
+
+    // ---- Integrated Project / Dashboard Modal ----
+    const projectModal = document.getElementById('projectModal');
+    let pmSlug = '';
+    let pmTimer = null;
+
+    function pmSlugify(s) {
+      return (s || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+    }
+
+    async function pmRefresh() {
+      const q = pmSlug ? `?slug=${encodeURIComponent(pmSlug)}` : '';
+      const resp = await fetch(`/api/projects${q}`);
+      if (!resp.ok) return;
+      const st = await resp.json();
+      const sel = document.getElementById('pmSongSel');
+      sel.innerHTML = '';
+      (st.songs || []).forEach(sg => {
+        const opt = document.createElement('option');
+        opt.value = sg;
+        opt.textContent = sg;
+        sel.appendChild(opt);
+      });
+      if (!pmSlug) pmSlug = st.currentSlug || (st.songs && st.songs[0]) || '';
+      if (pmSlug) sel.value = pmSlug;
+
+      const gpuEl = document.getElementById('pmGpuBadge');
+      if (typeof st.gpuPct === 'number') {
+        gpuEl.textContent = `GPU ${st.gpuPct}%`;
+        gpuEl.style.color = st.gpuPct >= 60 ? '#a6e3a1' : '#89b4fa';
+      } else {
+        gpuEl.textContent = 'GPU –';
+      }
+
+      const steps = st.steps || {};
+      const stepLabels = {
+        fetch: '1 音訊',
+        muscriptor: '2 MuScriptor',
+        analyze: '3 分析',
+        separate: '4 分離人聲',
+        roll: '5 Piano Roll',
+      };
+      Object.entries(stepLabels).forEach(([k, lbl]) => {
+        const el = document.getElementById(`pmB_${k}`);
+        if (!el) return;
+        const done = !!steps[k];
+        el.textContent = done ? `✓ ${lbl}` : lbl;
+        el.style.background = done ? 'rgba(166,227,161,0.18)' : 'var(--panel-2)';
+        el.style.color = done ? '#a6e3a1' : 'var(--muted)';
+      });
+      const hintEl = document.getElementById('pmNextHint');
+      if (hintEl) {
+        if (!steps.fetch) {
+          hintEl.textContent = '💡 下一步：① 貼上 YouTube 連結或音檔路徑 → 按「匯入音訊」';
+        } else if (!steps.muscriptor || !steps.analyze || !steps.separate) {
+          hintEl.textContent = '💡 下一步：② 直接按「⚡ 一鍵補齊」（會跑 MuScriptor large + 分析 + 分離人聲）';
+        } else if (!steps.roll) {
+          hintEl.textContent = '💡 下一步：③ 按「開啟」建立 Piano Roll，再按「🎤 人聲強化」（~3.4 分鐘，抓齊主唱旋律）';
+        } else {
+          hintEl.textContent = '💡 全部就緒：可按「🎤 人聲強化」（MuScriptor voice 專攻）→ 主畫面「✨ 自動校正」→「🎼 匯出 PDF」';
+        }
+      }
+
+      const job = st.job || {};
+      const badge = document.getElementById('pmJobBadge');
+      const cancelBtn = document.getElementById('pmCancelBtn');
+      const progWrap = document.getElementById('pmProgWrap');
+      const logEl = document.getElementById('pmLog');
+      if (job.running) {
+        badge.textContent = `執行中：${job.label}`;
+        badge.style.color = '#f9e2af';
+        cancelBtn.style.display = 'inline-block';
+        progWrap.style.display = 'block';
+        const pct = typeof job.progressPct === 'number' ? job.progressPct : 25;
+        document.getElementById('pmProgText').textContent = job.progressText || `正在執行：${job.label}`;
+        document.getElementById('pmProgPct').textContent = typeof job.progressPct === 'number' ? `${pct}%` : '';
+        document.getElementById('pmProgBar').style.width = `${Math.max(8, Math.min(100, pct))}%`;
+      } else if (job.lastError) {
+        badge.textContent = `失敗：${job.label}`;
+        badge.style.color = '#f38ba8';
+        cancelBtn.style.display = 'none';
+        progWrap.style.display = 'none';
+      } else {
+        badge.textContent = '待命中';
+        badge.style.color = 'var(--muted)';
+        cancelBtn.style.display = 'none';
+        progWrap.style.display = 'none';
+      }
+      if (job.log) {
+        logEl.textContent = job.log;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+      ['pmFetchBtn', 'pmAutoAllBtn', 'pmMuscBtn', 'pmVoiceBtn', 'pmFastBtn', 'pmSepBtn'].forEach(id => {
+        document.getElementById(id).disabled = !!job.running;
+      });
+      if (job.running && !pmTimer) pmTimer = setInterval(pmRefresh, 1200);
+      else if (!job.running && pmTimer) { clearInterval(pmTimer); pmTimer = null; }
+    }
+
+    document.getElementById('projectBtn').addEventListener('click', () => {
+      projectModal.style.display = 'flex';
+      pmRefresh();
+    });
+    document.getElementById('pmCloseBtn').addEventListener('click', () => {
+      projectModal.style.display = 'none';
+    });
+    document.getElementById('pmSongSel').addEventListener('change', (e) => { pmSlug = e.target.value; pmRefresh(); });
+    async function openProjectFolder(slugOverride = '') {
+      const slug = slugOverride || pmSlug || (document.getElementById('pmSongSel')?.value || '');
+      const resp = await fetch('/api/project/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug }),
+      });
+      const res = await resp.json();
+      if (resp.ok && res.ok) showToast(`已用 ${res.opener} 開啟資料夾：${res.folder}`);
+      else showToast(res.error || '無法開啟資料夾', true);
+    }
+    document.getElementById('pmOpenFolderBtn').addEventListener('click', () => openProjectFolder());
+    document.getElementById('pmOpenSongBtn').addEventListener('click', async () => {
+      const slug = document.getElementById('pmSongSel').value;
+      if (!slug) return;
+      const resp = await fetch('/api/project/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ step: 'switch', slug }),
+      });
+      const res = await resp.json();
+      if (resp.ok && res.ok) {
+        projectModal.style.display = 'none';
+        location.reload();
+      } else {
+        showToast(res.error || '無法開啟歌曲', true);
+      }
+    });
+    document.getElementById('pmFetchBtn').addEventListener('click', async () => {
+      const v = (document.getElementById('pmUrlIn').value || '').trim();
+      if (!v) { showToast('請貼上 YouTube 連結或本地音檔路徑', true); return; }
+      const chosen = window.prompt('請輸入專案名稱（取消則不匯入）：', pmSlug || 'my-song');
+      if (chosen === null) return;
+      const slug = pmSlugify(chosen);
+      if (!slug) { showToast('名稱無效，請使用英文、數字或連字號', true); return; }
+      pmSlug = slug;
+      const payload = { step: 'fetch', slug };
+      if (v.startsWith('http://') || v.startsWith('https://')) payload.url = v;
+      else payload.audio = v;
+      const resp = await fetch('/api/project/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const res = await resp.json();
+      if (!resp.ok) showToast(res.error || '匯入失敗', true);
+      else showToast(`已開始匯入專案「${slug}」...`);
+      pmRefresh();
+    });
+    async function pmRunStep(step) {
+      const slug = pmSlug || document.getElementById('pmSongSel').value;
+      if (!slug) { showToast('請先選擇或匯入一首歌', true); return; }
+      const resp = await fetch('/api/project/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ step, slug }),
+      });
+      const res = await resp.json();
+      if (!resp.ok) showToast(res.error || '執行失敗', true);
+      pmRefresh();
+    }
+    document.getElementById('pmAutoAllBtn').addEventListener('click', () => pmRunStep('auto_all'));
+    document.getElementById('pmMuscBtn').addEventListener('click', () => pmRunStep('auto_ai'));
+    document.getElementById('pmFastBtn').addEventListener('click', () => pmRunStep('fast'));
+    document.getElementById('pmSepBtn').addEventListener('click', () => pmRunStep('separate'));
+    document.getElementById('pmVoiceBtn').addEventListener('click', () => pmRunStep('voice'));
+    document.getElementById('pmCancelBtn').addEventListener('click', async () => {
+      await fetch('/api/project/cancel', { method: 'POST' });
+      showToast('已送出取消請求');
+      pmRefresh();
+    });
+    document.getElementById('pmOpenMuscWebBtn').addEventListener('click', () => {
+      window.open('https://muscriptor.kyutai.org', '_blank', 'noopener');
+      showToast('已開啟 MuScriptor 網頁（可按 Ctrl+O 開資料夾拖入 source.wav）');
+    });
+    document.getElementById('pmImportMidBtn').addEventListener('click', () => {
+      const slug = pmSlug || document.getElementById('pmSongSel').value;
+      if (!slug) { showToast('請先選擇或匯入一首歌', true); return; }
+      document.getElementById('pmImportMidIn').click();
+    });
+    document.getElementById('pmImportMidIn').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const slug = pmSlug || document.getElementById('pmSongSel').value;
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const b64 = btoa(bin);
+      showToast(`正在匯入 ${file.name} 並分析對齊...`);
+      const resp = await fetch('/api/project/import-midi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug, filename: file.name, dataBase64: b64 }),
+      });
+      const res = await resp.json();
+      e.target.value = '';
+      if (resp.ok && res.ok) {
+        projectModal.style.display = 'none';
+        location.reload();
+      } else {
+        showToast(res.error || '匯入 MIDI 失敗', true);
+      }
+    });
+
+    // ---- Integrated Lyrics Editor & Auto-Fill Modal ----
+    const lyricsModal = document.getElementById('lyricsModal');
+    const lmTextIn = document.getElementById('lmTextIn');
+
+    function tokenizeLyricsText(raw) {
+      const units = [];
+      let text = String(raw || '');
+      if (text.startsWith('---')) {
+        const parts = text.split('---');
+        if (parts.length >= 3) text = parts.slice(2).join('---');
+      }
+      for (const rawLine of text.split(/\\r?\\n/)) {
+        let line = rawLine.trim();
+        if (!line || line.startsWith('#') || line.startsWith('<!--') || /^[-*_]{3,}$/.test(line)) continue;
+        line = line.replace(/^[>\\-\\*\\+]\\s+/, '').replace(/\\*\\*|__|`/g, '').trim();
+        if (!line) continue;
+        const matches = line.match(/[A-Za-z]+(?:'[A-Za-z]+)?|[\\u4e00-\\u9fff\\u3400-\\u4dbf]/g);
+        if (matches) units.push(...matches);
+      }
+      return units;
+    }
+
+    document.getElementById('lyricsModalBtn').addEventListener('click', async () => {
+      lyricsModal.style.display = 'flex';
+      const resp = await fetch('/api/project/lyrics');
+      if (resp.ok) {
+        const res = await resp.json();
+        lmTextIn.value = res.text || '';
+      }
+      lmTextIn.focus();
+    });
+    document.getElementById('lmCloseBtn').addEventListener('click', () => {
+      lyricsModal.style.display = 'none';
+    });
+    document.getElementById('lmSaveBtn').addEventListener('click', async () => {
+      const resp = await fetch('/api/project/lyrics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: lmTextIn.value }),
+      });
+      if (resp.ok) showToast('✓ 已儲存歌詞原稿（lyrics.md）');
+      else showToast('儲存歌詞失敗', true);
+    });
+    document.getElementById('lmClearBtn').addEventListener('click', () => {
+      if (!data) return;
+      pushUndo();
+      let cleared = 0;
+      data.notes.forEach(n => {
+        if (n.isLead && n.lyric) { n.lyric = ''; cleared++; }
+      });
+      drawAll();
+      showToast(`已清空 ${cleared} 顆主唱歌詞（Ctrl+Z 可復原）`);
+    });
+    document.getElementById('lmAutoFillBtn').addEventListener('click', async () => {
+      if (!data) return;
+      const units = tokenizeLyricsText(lmTextIn.value);
+      if (units.length === 0) {
+        showToast('沒有可填入的歌詞字詞', true);
+        return;
+      }
+      // Save lyrics.md in the background too so PDF punctuation restore stays in sync
+      fetch('/api/project/lyrics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: lmTextIn.value }),
+      });
+      const leads = data.notes
+        .filter(n => n.isLead)
+        .sort((a, b) => a.startBeat - b.startBeat || b.midi - a.midi);
+      if (leads.length === 0) {
+        showToast('找不到主唱音符（isLead），請先選取或產生主唱軌', true);
+        return;
+      }
+      let startIdx = 0;
+      if (selectedId !== null) {
+        const found = leads.findIndex(n => n.id === selectedId);
+        if (found >= 0) startIdx = found;
+      }
+      pushUndo();
+      let placed = 0;
+      for (let i = 0; i < units.length && (startIdx + i) < leads.length; i++) {
+        leads[startIdx + i].lyric = units[i];
+        placed++;
+      }
+      lyricsModal.style.display = 'none';
+      drawAll();
+      showToast(`✓ 已自動填入 ${placed}/${units.length} 字（從第 ${startIdx + 1} 顆主唱音開始，Ctrl+Z 可復原）`);
     });
 
     function copySelected() {
@@ -1893,18 +2436,56 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('copyBtn').addEventListener('click', copySelected);
     document.getElementById('pasteBtn').addEventListener('click', pasteAtPlayhead);
 
-    document.addEventListener('keydown', (e) => {
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        const openModals = [
+          document.getElementById('lyricsModal'),
+          document.getElementById('projectModal'),
+          document.getElementById('exportModal'),
+        ];
+        for (const m of openModals) {
+          if (m && m.style.display && m.style.display !== 'none') {
+            m.style.display = 'none';
+            return;
+          }
+        }
+        const mp = document.getElementById('mixerPanel');
+        if (mp && mp.classList.contains('open')) {
+          mp.classList.remove('open');
+          document.getElementById('mixerBtn')?.classList.remove('active');
+          return;
+        }
+        if (isPlaying) { stopPlay(); return; }
+        if (selectedId !== null || selectedIds.size > 0) {
+          selectedId = null;
+          selectedIds.clear();
+          updateSelBar();
+          drawAll();
+        }
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveState(); return; }
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
-      const tag = (e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'select') return;
+      if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); openProjectFolder(); return; }
+      const tag = (e.target && e.target.tagName ? e.target.tagName : '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (document.activeElement && document.activeElement.tagName === 'BUTTON') {
+          document.activeElement.blur();
+        }
+        isPlaying ? stopPlay() : startPlay();
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); copySelected(); return; }
       if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteAtPlayhead(); return; }
-      if (e.code === 'Space') { e.preventDefault(); isPlaying ? stopPlay() : startPlay(); }
-      else if (e.key === 'Tab') { e.preventDefault(); jumpLead(e.shiftKey ? -1 : 1); }
+      if (e.key === 'Tab') { e.preventDefault(); jumpLead(e.shiftKey ? -1 : 1); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
-    });
+    }, true);
 
     window.addEventListener('resize', resizeCanvases);
 
@@ -2083,8 +2664,195 @@ def _compute_wav_peaks(wav_path: Path, peaks_per_sec: int = 60) -> dict:
     return {"peaks": peaks, "peaksPerSec": peaks_per_sec, "duration": round(duration, 3)}
 
 
+def _find_companion_bars_json(state_path: Path) -> Path | None:
+    """Locate `*-bars.json` sitting alongside the song's `*-pianoroll.json`."""
+    stem = state_path.name
+    if stem.endswith("-pianoroll.json"):
+        cand = state_path.with_name(stem.replace("-pianoroll.json", "-bars.json"))
+        if cand.exists():
+            return cand
+    matches = sorted(state_path.parent.glob("*-bars.json"))
+    return matches[0] if matches else None
+
+
+def refine_pianoroll_state(
+    data: dict,
+    *,
+    bars_json: Path | None = None,
+    target_layer: str | None = None,
+    min_dur: float = 0.08,
+    fold_octaves: bool = True,
+    viterbi: bool = True,
+    repeat_consensus: bool = True,
+) -> tuple[dict, dict]:
+    """Run automated ghost cleanup, octave folding, Viterbi smoothing, and repeat voting on Piano Roll state.
+
+    Modifies only the chosen lead vocal layer (default: `game` if present, else `isLead`/`voice`),
+    preserving all accompaniment reference layers untouched.
+    """
+    notes_all = [dict(n) for n in data.get("notes", [])]
+    if not notes_all:
+        return data, {"layer": "none", "before": 0, "after": 0, "removed": 0, "pitchChanged": 0, "repeatVotesChanged": 0}
+
+    # Choose target lead layer automatically (prefer MuScriptor voice/lead over GAME)
+    if target_layer:
+        layer = target_layer
+    elif any(n.get("layer") == "voice" and n.get("isLead") for n in notes_all):
+        layer = "lead"
+    elif any(n.get("layer") == "voice" for n in notes_all):
+        layer = "voice"
+    elif any(n.get("isLead") for n in notes_all):
+        layer = "lead"
+    else:
+        layer = "game"
+
+    def _is_target(n: dict) -> bool:
+        if layer == "lead":
+            return bool(n.get("isLead"))
+        return n.get("layer") == layer
+
+    target_raw = [n for n in notes_all if _is_target(n)]
+    other_notes = [n for n in notes_all if not _is_target(n)]
+    if not target_raw:
+        return data, {"layer": layer, "before": 0, "after": 0, "removed": 0, "pitchChanged": 0, "repeatVotesChanged": 0}
+
+    bpm = float(data.get("bpm") or 120.0)
+    spb = 60.0 / max(1.0, bpm)
+    key_fifths = int(data.get("keyFifths", 0))
+    key_mode = str(data.get("keyMode") or "major")
+
+    chords: list[ChordEvent] = []
+    for c in data.get("chords") or []:
+        try:
+            chords.append(
+                ChordEvent(
+                    start=float(c["startBeat"]) * spb,
+                    end=float(c["endBeat"]) * spb,
+                    root_pc=int(c["rootPc"]),
+                    quality=str(c.get("quality") or "major"),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    target_raw.sort(key=lambda x: (float(x["startBeat"]), -int(x["midi"])))
+    note_events = [
+        NoteEvent(
+            start=float(n["startBeat"]) * spb,
+            end=max(float(n["startBeat"]) * spb + 0.01, float(n["endBeat"]) * spb),
+            midi=int(n["midi"]),
+            lyric=(n.get("lyric") or "") or None,
+        )
+        for n in target_raw
+    ]
+    before_cnt = len(note_events)
+    cleaned_events = clean_melody_notes(
+        note_events,
+        key_fifths=key_fifths,
+        key_mode=key_mode,
+        chords=chords or None,
+        min_dur=min_dur,
+        fold_octaves=fold_octaves,
+        viterbi=viterbi,
+    )
+    vocal_range = list(compute_vocal_range(cleaned_events, margin=4))
+
+    # Count pitch changes on matched timestamps
+    pitch_changed = 0
+    ev_i = 0
+    for orig in note_events:
+        while ev_i < len(cleaned_events) and cleaned_events[ev_i].end < orig.start - 0.04:
+            ev_i += 1
+        if ev_i < len(cleaned_events) and abs(cleaned_events[ev_i].start - orig.start) <= 0.08:
+            if cleaned_events[ev_i].midi != orig.midi:
+                pitch_changed += 1
+
+    # Convert back to Piano Roll note dicts with fresh IDs after existing max ID
+    next_id = max((int(n.get("id") or 0) for n in notes_all), default=0) + 1
+    out_layer_name = "game" if layer == "game" else (target_raw[0].get("layer") or "voice")
+    refined_dicts: list[dict] = []
+    for ev in cleaned_events:
+        refined_dicts.append({
+            "id": next_id,
+            "layer": out_layer_name,
+            "midi": int(ev.midi),
+            "startBeat": round(ev.start / spb, 3),
+            "endBeat": round(max(ev.start / spb + 0.125, ev.end / spb), 3),
+            "isLead": True,
+            "lyric": ev.lyric or "",
+        })
+        next_id += 1
+
+    # Optional cross-repeat majority voting using companion *-bars.json
+    rep_changed = 0
+    if repeat_consensus and bars_json is not None and bars_json.exists():
+        bdata = json.loads(bars_json.read_text(encoding="utf-8"))
+        rep_map: dict[int, int] = {}
+        for sec in bdata.get("sections") or []:
+            rep = sec.get("repeatOf")
+            if not rep:
+                continue
+            s0, s1 = int(sec["startBar"]), int(sec["endBar"])
+            src0 = int(rep["srcStartBar"])
+            for bn in range(s0, s1 + 1):
+                rep_map[bn] = src0 + (bn - s0)
+        if rep_map:
+            by_bar: dict[int, list[dict]] = {}
+            for nd in refined_dicts:
+                bn = int(float(nd["startBeat"]) // 4.0) + 1
+                by_bar.setdefault(bn, []).append({
+                    "midi": int(nd["midi"]),
+                    "beat": float(nd["startBeat"]) - (bn - 1) * 4.0,
+                    "ref": nd,
+                })
+            voted, rep_changed = apply_repeat_consensus(by_bar, rep_map)
+            for bn, items in voted.items():
+                for orig_it, new_it in zip(by_bar.get(bn, []), items):
+                    orig_it["ref"]["midi"] = int(new_it["midi"])
+
+    merged = other_notes + refined_dicts
+    merged.sort(key=lambda x: (float(x["startBeat"]), -int(x["midi"])))
+    new_data = dict(data)
+    new_data["notes"] = merged
+
+    # Auto-align MuScriptor MIDI layers & chords directly to source.wav onset envelope (no GAME needed)
+    mix_rel = (new_data.get("audio") or {}).get("mix") or ""
+    mix_wav = (ROOT_DIR / mix_rel).resolve() if mix_rel else None
+    midi_shift = 0.0
+    if mix_wav is not None and mix_wav.exists() and new_data["notes"]:
+        midi_shift = estimate_audio_beat_shift(mix_wav, new_data["notes"], bpm)
+        if abs(midi_shift) >= 1e-6:
+            apply_backing_beat_shift(new_data, midi_shift)
+
+    # Auto-fill empty chord bars (carry-forward / backfill) so MuseScore never gets blank measures
+    total_b = max(
+        float(new_data.get("totalBeats") or 64.0),
+        max((float(n["endBeat"]) for n in new_data["notes"]), default=64.0),
+    )
+    filled_chords, chords_filled = fill_empty_chords(new_data.get("chords") or [], total_b)
+    if chords_filled > 0:
+        new_data["chords"] = filled_chords
+
+    stats = {
+        "layer": layer,
+        "before": before_cnt,
+        "after": len(refined_dicts),
+        "removed": max(0, before_cnt - len(refined_dicts)),
+        "pitchChanged": pitch_changed,
+        "repeatVotesChanged": rep_changed,
+        "midiShiftBeats": midi_shift,
+        "chordsFilled": chords_filled,
+        "vocalRange": vocal_range,
+    }
+    return new_data, stats
+
+
 def make_handler(state_path: Path, out_xml: Path):
+    from dashboard import JobRunner
+
     peaks_cache: dict[str, dict] = {}
+    state_box = {"state_path": state_path, "out_xml": out_xml}
+    job_runner = JobRunner()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
@@ -2136,6 +2904,10 @@ def make_handler(state_path: Path, out_xml: Path):
 
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/project/lyrics":
+                lp = state_box["state_path"].parent / "lyrics.md"
+                self._json(200, {"text": lp.read_text(encoding="utf-8") if lp.exists() else ""})
+                return
             if parsed.path in {"/", "/index.html"}:
                 raw = HTML_PAGE.encode("utf-8")
                 self.send_response(200)
@@ -2156,13 +2928,37 @@ def make_handler(state_path: Path, out_xml: Path):
                     return
                 self.send_error(404)
                 return
+            if parsed.path == "/api/projects":
+                from dashboard import list_songs, step_status
+                songs_dir = ROOT_DIR / "songs"
+                qs = urllib.parse.parse_qs(parsed.query)
+                cur_slug = (qs.get("slug") or [""])[0] or (
+                    state_box["state_path"].parent.name if state_box["state_path"].parent.parent == songs_dir else ""
+                )
+                gpu_pct = None
+                vals = []
+                for p in sorted(Path("/sys/class/drm").glob("card*/device/gpu_busy_percent")):
+                    try:
+                        vals.append(int(p.read_text().strip()))
+                    except Exception:
+                        pass
+                if vals:
+                    gpu_pct = max(vals)
+                self._json(200, {
+                    "songs": list_songs(),
+                    "currentSlug": cur_slug,
+                    "steps": step_status(cur_slug) if cur_slug else {},
+                    "gpuPct": gpu_pct,
+                    "job": job_runner.snapshot(),
+                })
+                return
             if parsed.path == "/api/data":
-                self._json(200, json.loads(state_path.read_text(encoding="utf-8")))
+                self._json(200, json.loads(state_box["state_path"].read_text(encoding="utf-8")))
                 return
             if parsed.path.startswith("/api/peaks/"):
                 track = parsed.path.split("/", 3)[3]
                 if track not in peaks_cache:
-                    data = json.loads(state_path.read_text(encoding="utf-8"))
+                    data = json.loads(state_box["state_path"].read_text(encoding="utf-8"))
                     rel = (data.get("audio") or {}).get(track)
                     if not rel:
                         self.send_error(404)
@@ -2176,7 +2972,7 @@ def make_handler(state_path: Path, out_xml: Path):
                 return
             if parsed.path.startswith("/audio/"):
                 track = parsed.path.split("/", 2)[2]
-                data = json.loads(state_path.read_text(encoding="utf-8"))
+                data = json.loads(state_box["state_path"].read_text(encoding="utf-8"))
                 rel = (data.get("audio") or {}).get(track)
                 if not rel:
                     self.send_error(404)
@@ -2186,12 +2982,147 @@ def make_handler(state_path: Path, out_xml: Path):
             self.send_error(404)
 
         def do_POST(self):
+            if self.path == "/api/project/open-folder":
+                length = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}") if length > 0 else {}
+                songs_dir = (ROOT_DIR / "songs").resolve()
+                slug = str(body.get("slug") or "").strip()
+                if slug:
+                    target = (songs_dir / slug).resolve()
+                    try:
+                        target.relative_to(songs_dir)
+                    except ValueError:
+                        self._json(400, {"error": "無效的專案路徑"})
+                        return
+                    if not target.exists():
+                        target = songs_dir
+                else:
+                    target = state_box["state_path"].parent.resolve()
+                    if not target.exists():
+                        target = songs_dir
+                opener = shutil.which("luciole") or shutil.which("xdg-open")
+                if not opener:
+                    self._json(400, {"error": "找不到 luciole 或 xdg-open"})
+                    return
+                subprocess.Popen([opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self._json(200, {"ok": True, "opener": Path(opener).name, "folder": str(target.name)})
+                return
+            if self.path == "/api/project/lyrics":
+                length = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                lp = state_box["state_path"].parent / "lyrics.md"
+                lp.parent.mkdir(parents=True, exist_ok=True)
+                lp.write_text(str(body.get("text") or ""), encoding="utf-8")
+                self._json(200, {"ok": True})
+                return
+            if self.path == "/api/project/import-midi":
+                import base64
+                length = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                slug = str(body.get("slug") or "").strip()
+                b64 = str(body.get("dataBase64") or "")
+                if not slug or not b64:
+                    self._json(400, {"error": "缺少專案名稱或 MIDI 檔案內容"})
+                    return
+                try:
+                    songs_dir = (ROOT_DIR / "songs").resolve()
+                    base = (songs_dir / slug).resolve()
+                    base.relative_to(songs_dir)
+                    base.mkdir(parents=True, exist_ok=True)
+                    mid_path = base / "muscriptor.mid"
+                    mid_path.write_bytes(base64.b64decode(b64))
+                    venv_py = ROOT_DIR / ".venv" / "bin" / "python"
+                    py_exe = str(venv_py) if venv_py.exists() else sys.executable
+                    pipe = [py_exe, str(ROOT_DIR / "tools" / "pipeline.py"), slug]
+                    subprocess.run([*pipe, "--step", "analyze"], check=False, cwd=str(ROOT_DIR))
+                    subprocess.run([*pipe, "--step", "game", "--no-gui"], check=False, cwd=str(ROOT_DIR))
+                    roll_p = base / f"{slug}-pianoroll.json"
+                    if roll_p.exists():
+                        state_box["state_path"] = roll_p
+                        state_box["out_xml"] = base / f"{slug}-FINAL.musicxml"
+                        peaks_cache.clear()
+                    self._json(200, {"ok": True, "slug": slug})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if self.path == "/api/project/cancel":
+                self._json(200, {"ok": job_runner.cancel()})
+                return
+            if self.path == "/api/project/run":
+                length = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                slug = str(body.get("slug") or "").strip()
+                step = str(body.get("step") or "").strip()
+                if not slug:
+                    self._json(400, {"error": "Missing slug"})
+                    return
+                songs_dir = ROOT_DIR / "songs"
+                tools_dir = ROOT_DIR / "tools"
+                venv_py = ROOT_DIR / ".venv" / "bin" / "python"
+                py_exe = str(venv_py) if venv_py.exists() else sys.executable
+                base = songs_dir / slug
+                pipe = [py_exe, str(tools_dir / "pipeline.py"), slug]
+                if step == "switch":
+                    roll_p = base / f"{slug}-pianoroll.json"
+                    if not roll_p.exists():
+                        if (base / "muscriptor.mid").exists():
+                            subprocess.run([*pipe, "--step", "game", "--no-gui"], check=False, cwd=str(ROOT_DIR))
+                        elif (base / "source.wav").exists():
+                            subprocess.run([*pipe, "--step", "fast"], check=False, cwd=str(ROOT_DIR))
+                    if not roll_p.exists():
+                        self._json(400, {"error": f"找不到 {slug} 的音訊或骨架，請先匯入音訊。"})
+                        return
+                    state_box["state_path"] = roll_p
+                    state_box["out_xml"] = base / f"{slug}-FINAL.musicxml"
+                    peaks_cache.clear()
+                    self._json(200, {"ok": True, "slug": slug})
+                    return
+                if step == "fetch":
+                    base.mkdir(parents=True, exist_ok=True)
+                    cmd = [*pipe, "--step", "fetch"]
+                    if body.get("url"):
+                        cmd.extend(["--url", str(body["url"])])
+                    elif body.get("audio"):
+                        cmd.extend(["--audio", str(body["audio"])])
+                    ok, msg = job_runner.start_background(f"匯入音訊：{slug}", cmd)
+                    self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
+                if step == "auto_all":
+                    # Recommended one-click pipeline: MuScriptor on full mix -> Analyze -> optional Demucs separation
+                    ok, msg = job_runner.start_background(
+                        f"一鍵推薦流程：{slug}",
+                        [*pipe, "--step", "auto", "--with-separate"],
+                    )
+                    self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
+                if step == "auto_ai":
+                    ok, msg = job_runner.start_background(f"MuScriptor + 分析：{slug}", [*pipe, "--step", "auto"])
+                    self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
+                if step == "fast":
+                    ok, msg = job_runner.start_background(f"快速網格：{slug}", [*pipe, "--step", "fast"])
+                    self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
+                if step == "separate":
+                    ok, msg = job_runner.start_background(f"分離人聲：{slug}", [*pipe, "--step", "separate"])
+                    self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
+                if step == "voice":
+                    ok, msg = job_runner.start_background(
+                        f"人聲強化 (MuScriptor voice)：{slug}",
+                        [*pipe, "--step", "voice"],
+                    )
+                    self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
+                self._json(400, {"error": f"Unknown step: {step}"})
+                return
             if self.path == "/api/save":
                 length = int(self.headers.get("Content-Length") or "0")
                 data = json.loads(self.rfile.read(length).decode("utf-8"))
-                if state_path.exists():
-                    state_path.with_suffix(".json.bak").write_bytes(state_path.read_bytes())
-                state_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                sp = state_box["state_path"]
+                if sp.exists():
+                    sp.with_suffix(".json.bak").write_bytes(sp.read_bytes())
+                sp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
                 self._json(200, {"ok": True})
                 return
             if self.path == "/api/open-musescore":
@@ -2199,11 +3130,34 @@ def make_handler(state_path: Path, out_xml: Path):
                 if not mscore:
                     self._json(400, {"error": "找不到 mscore / musescore"})
                     return
-                if not out_xml.exists():
+                ox = state_box["out_xml"]
+                if not ox.exists():
                     self._json(400, {"error": "請先執行一次匯出。"})
                     return
-                subprocess.Popen([mscore, str(out_xml)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen([mscore, str(ox)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self._json(200, {"ok": True})
+                return
+            if self.path == "/api/auto-refine":
+                length = int(self.headers.get("Content-Length") or "0")
+                payload = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                try:
+                    sp = state_box["state_path"]
+                    cur_state = payload.get("state")
+                    if not isinstance(cur_state, dict):
+                        cur_state = json.loads(sp.read_text(encoding="utf-8"))
+                    bars_json = _find_companion_bars_json(sp)
+                    refined, stats = refine_pianoroll_state(
+                        cur_state,
+                        bars_json=bars_json,
+                        target_layer=payload.get("layer"),
+                        min_dur=float(payload.get("minDur", 0.08)),
+                        fold_octaves=bool(payload.get("foldOctaves", True)),
+                        viterbi=bool(payload.get("viterbi", True)),
+                        repeat_consensus=bool(payload.get("repeatConsensus", True)),
+                    )
+                    self._json(200, {"ok": True, "notes": refined["notes"], **stats})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
                 return
             if self.path == "/api/export":
                 length = int(self.headers.get("Content-Length") or "0")
@@ -2211,11 +3165,13 @@ def make_handler(state_path: Path, out_xml: Path):
                 try:
                     sys.path.insert(0, str(ROOT_DIR / "tools"))
                     from finalize_score import restore_punctuation_on_notes, write_polyphonic_musicxml
-                    data = json.loads(state_path.read_text(encoding="utf-8"))
+                    sp = state_box["state_path"]
+                    ox = state_box["out_xml"]
+                    data = json.loads(sp.read_text(encoding="utf-8"))
                     bpm = float(data.get("bpm") or 124.0)
                     key_fifths = int(cfg.get("keyFifths", data.get("keyFifths", -1)))
                     transpose = int(cfg.get("transpose", 0))
-                    title = str(cfg.get("title") or data.get("title") or out_xml.stem)
+                    title = str(cfg.get("title") or data.get("title") or ox.stem)
                     raw_notes = [dict(n) for n in data.get("notes", []) if n.get("isLead") or (n.get("lyric") or "").strip()]
                     raw_notes.sort(key=lambda x: (float(x["startBeat"]), -int(x["midi"])))
                     if transpose != 0:
@@ -2225,8 +3181,13 @@ def make_handler(state_path: Path, out_xml: Path):
                     if transpose != 0:
                         for c in chords:
                             c["rootPc"] = (int(c["rootPc"]) + transpose) % 12
+                    total_b_est = max(
+                        float(data.get("totalBeats") or 64.0),
+                        max((float(n["endBeat"]) for n in raw_notes), default=64.0),
+                    )
+                    chords, _filled_chords = fill_empty_chords(chords, total_b_est)
                     if cfg.get("restorePunct", True):
-                        lyr_cand = state_path.parent / "lyrics.md"
+                        lyr_cand = sp.parent / "lyrics.md"
                         if not lyr_cand.exists():
                             lyr_cand = ROOT_DIR / "lyrics" / "OnTheFrontline.md"
                         if lyr_cand.exists():
@@ -2245,19 +3206,19 @@ def make_handler(state_path: Path, out_xml: Path):
                         kept_bars = list(range(s_bar, e_bar + 1))
                         rep_s, e1, e2 = None, None, None
                     write_polyphonic_musicxml(
-                        out_xml=out_xml, title=title, bpm=bpm, key_fifths=key_fifths,
+                        out_xml=ox, title=title, bpm=bpm, key_fifths=key_fifths,
                         notes=raw_notes, chords=chords, kept_song_bars=kept_bars,
                         section_labels={}, repeat_start=rep_s, ending1_range=e1, ending2_start=e2, divisions=4,
                     )
                     pdf_name = ""
                     mscore = shutil.which("mscore") or shutil.which("musescore")
                     if mscore:
-                        pdf_p = out_xml.with_suffix(".pdf")
-                        subprocess.run([mscore, "-o", str(pdf_p), str(out_xml)], check=True)
+                        pdf_p = ox.with_suffix(".pdf")
+                        subprocess.run([mscore, "-o", str(pdf_p), str(ox)], check=True)
                         pdf_name = pdf_p.name
                     self._json(200, {
                         "ok": True,
-                        "xmlName": out_xml.name,
+                        "xmlName": ox.name,
                         "pdfName": pdf_name,
                         "notes": len(raw_notes),
                         "lyrics": sum(1 for n in raw_notes if (n.get("lyric") or "").strip()),

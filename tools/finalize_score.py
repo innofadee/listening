@@ -225,18 +225,20 @@ def _append_voice_stream(
                 ET.SubElement(ne, "type").text = tname
                 if dot:
                     ET.SubElement(ne, "dot")
-                if len(chunks) > 1:
-                    if ch_idx > 0:
+                is_tie_stop = (ch_idx > 0) or (ch_idx == 0 and bool(n.get("_tie_stop")))
+                is_tie_start = (ch_idx < len(chunks) - 1) or (ch_idx == len(chunks) - 1 and bool(n.get("_tie_start")))
+                if is_tie_stop or is_tie_start:
+                    if is_tie_stop:
                         ET.SubElement(ne, "tie", {"type": "stop"})
-                    if ch_idx < len(chunks) - 1:
+                    if is_tie_start:
                         ET.SubElement(ne, "tie", {"type": "start"})
                     notations = ET.SubElement(ne, "notations")
-                    if ch_idx > 0:
+                    if is_tie_stop:
                         ET.SubElement(notations, "tied", {"type": "stop"})
-                    if ch_idx < len(chunks) - 1:
+                    if is_tie_start:
                         ET.SubElement(notations, "tied", {"type": "start"})
-                # Attach lyric on first chunk only
-                if ch_idx == 0:
+                # Attach lyric on first non-continuation chunk only
+                if ch_idx == 0 and not n.get("_tie_stop"):
                     lyr = (n.get("lyric") or "").strip()
                     if lyr:
                         le = ET.SubElement(ne, "lyric", {"number": str(voice)})
@@ -297,11 +299,26 @@ def write_polyphonic_musicxml(
             dedup_map[key] = cp
     q_notes = sorted(dedup_map.values(), key=lambda x: (x["_st_tick"], -int(x["midi"])))
 
-    # Bucket notes by 1-based song bar
+    # Bucket notes by 1-based song bar, splitting cross-bar notes into tied continuations
     notes_by_bar: dict[int, list[dict]] = {}
     for n in q_notes:
-        bnum = (n["_st_tick"] // bar_ticks) + 1
-        notes_by_bar.setdefault(bnum, []).append(n)
+        cur_st = n["_st_tick"]
+        total_en = n["_en_tick"]
+        first_seg = True
+        while cur_st < total_en:
+            bnum = (cur_st // bar_ticks) + 1
+            bar_end = bnum * bar_ticks
+            seg_en = min(total_en, bar_end)
+            seg = dict(n)
+            seg["_st_tick"] = cur_st
+            seg["_en_tick"] = seg_en
+            seg["_tie_stop"] = not first_seg
+            seg["_tie_start"] = seg_en < total_en
+            if not first_seg:
+                seg["lyric"] = ""
+            notes_by_bar.setdefault(bnum, []).append(seg)
+            cur_st = seg_en
+            first_seg = False
 
     # Bucket chords by 1-based song bar -> tick offset within bar
     chords_by_bar: dict[int, dict[int, list[dict]]] = {}

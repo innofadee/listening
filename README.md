@@ -1,41 +1,40 @@
 # Listening
 
-將本機音檔或 YouTube MV（特別適合**粵語／混合流行曲**）轉成可編輯的 **MusicXML (`.musicxml`)** 與 **PDF** 樂譜，並專為「音訊 → 樂譜」的大幅編修流程設計。
+將本機音檔或 YouTube MV（特別適合**粵語／混合流行曲**）轉成可編輯的 **MusicXML (`.musicxml`)** 與 **PDF** 樂譜。
 
-## 實測最佳流程
+## 目前推薦流程（以原生桌面 Piano Roll 為核心）
 
-1. **下載與分離音軌（AMD ROCm GPU）**
+1. **啟動原生桌面視窗（`pywebview` / WebKitGTK，Catppuccin Mocha 配色）**
    ```fish
-   cd /home/fung/projects/innofadee/listening
-   nix develop path:.
-   # 用 yt-dlp + ffmpeg 下載，再跑 htdemucs_ft（4 模型高精度分離）
-   .venv/bin/python -m demucs --two-stems=vocals -n htdemucs_ft -d cuda -o _work/demucs _work/source.wav
+   listening
+   # 或手動啟動：
+   nix develop path:. -c .venv/bin/python tools/desktop.py
    ```
 
-2. **輕量人工定錨小節、和弦與歌詞（`tools/bar_sheet.py`）**
-   ```fish
-   python3 tools/bar_sheet.py lyrics/OnTheFrontline-bars.json
-   ```
-   - 視覺化波形＋小節線、`🔔 拍子機`、`◀ −1拍 / +1拍 ▶`、`4/4 ↔ 2/4` 切換、連鎖上下移（`Alt+↑/↓`）
-   - 儲存同時產出 `*-bars.json`（含時間碼）與 `*-bars.md`（可讀表格）
+2. **在 Piano Roll 右上角點「📁 專案」**
+   - 貼上 YouTube 連結或本地音檔路徑 → 彈窗命名並匯入 `source.wav`
+   - 點 **「⚡ 一鍵補齊」** 自動執行：
+     - **`MuScriptor (large / bfloat16)`**：直接吃完整原曲 `source.wav`，抓齊節拍、調性、和弦、多軌樂器與主唱 `voice`
+     - **分析（`analyze_skeleton.py`）**：建立結構段落與重複段映射
+     - **（選用）`htdemucs_ft` 分離人聲／伴奏**：讓波形與試聽更清晰
+     - **純音訊起音自動對齊（`estimate_audio_beat_shift`）**：自動把 `muscriptor.mid` 與和弦對齊 `source.wav` 時間軸
+   - 內建進度條、即時 **AMD GPU 使用率** 與 **「✕ 取消執行」** 按鈕
 
-3. **用 `GAME v1.0.3 (yue)` 產生高品質 MusicXML（`tools/game_bars.py`）**
-   ```fish
-   nix develop path:. --command .venv/bin/python tools/game_bars.py lyrics/OnTheFrontline-bars.json --start-bar 13 --end-bar 51 --lang yue -o output/On-The-Frontline-M13-M51-GAME.musicxml --pdf
-   ```
-   - `--pdf` 會直接呼叫 MuseScore（`mscore`）轉出 PDF
+3. **在 Piano Roll 編修與自動校正**
+   - **`✨ 自動校正`**：一鍵執行鬼音過濾、顫音碎片吸收、P18–P82 音域八度修正、調性／和弦 Viterbi 平滑、重複段多數決投票與音訊起音自動對齊（支援 `Ctrl+Z` 復原）
+   - **`Space`**：播放／暫停；**`M◀−¼ / M+¼▶`**：`±0.25` 拍微調所有 MuScriptor 軌道與和弦
+   - 初始原曲音訊音量預設 **`12%`**，可在「🎛 混音」調整
+   - **「🎼 匯出 PDF」**：一鍵輸出 MusicXML 4.0 與 PDF（透過 MuseScore）
 
-4. **用專用音訊轉譜編輯器編修與匯出（`tools/score_editor.py`）**
-   ```fish
-   python3 tools/score_editor.py output/On-The-Frontline-M13-M51-GAME.musicxml --bars-json lyrics/OnTheFrontline-bars.json --start-bar 13
-   ```
-   - 可**同步播原曲／人聲／伴奏＋合成譜面**（`▶ 音訊` / `♪ 譜面` / `▶+♪ 同播`）
-   - 完整音符編修：`▲/▼` 升降半音、`−時/+時`、`切`（對半切開）、`併`（合併）、`+音 / 刪`、`⇤/⇥` 推拉歌詞
-   - 一鍵：**儲存 `.musicxml`** · **匯出 `.pdf`** · **在 MuseScore 開啟**（供協作排版）
-
-## 環境與測試
+## 常用 CLI 工具
 
 ```fish
+# 對既有草稿免人工清洗與重複段投票
+python3 tools/fuse_scores.py songs/eternity/muscriptor.musicxml --bars-json songs/eternity/eternity-bars.json -o /tmp/fused.musicxml
+
+# 量化評估準確率（與人工定稿比較）
+python3 tools/eval_score.py output/On-The-Frontline-FINAL.musicxml /tmp/fused.musicxml --ref-start-bar 13 --pred-start-bar 13
+
 # 單元測試（純 Python 標準庫）
 python3 -m unittest discover -s tests -v
 ```

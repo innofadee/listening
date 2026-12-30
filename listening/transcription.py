@@ -291,6 +291,8 @@ def extract_melody_notes_crepe(
     periodicity_threshold: float = 0.45,
     model: str = "tiny",
     device: str = "cpu",
+    fmin: float = 98.0,   # ~G2 (reduces low-octave noise hallucinations)
+    fmax: float = 880.0,  # ~A5
 ) -> list[NoteEvent]:
     """Extract monophonic vocal melody using torchcrepe neural pitch tracker."""
     import numpy as np
@@ -304,8 +306,6 @@ def extract_melody_notes_crepe(
 
     audio = torch.tensor(y, dtype=torch.float32).unsqueeze(0)
     hop_length = 160  # 10ms at 16kHz
-    fmin = 65.0   # ~C2
-    fmax = 1046.5 # ~C6
 
     target_device = device if device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
     pitch, periodicity = torchcrepe.predict(
@@ -486,11 +486,43 @@ def align_custom_lyrics(
     units: list[str],
     whisper_tokens: list[LyricToken] | None = None,
 ) -> list[NoteEvent]:
-    """Align user-provided lyrics units sequentially onto detected melody notes.
+    """Align user-provided lyrics units onto detected melody notes.
 
-    If whisper_tokens are provided, start placing lyrics near the first detected vocal onset.
+    When multiple Whisper word timestamps are available, use monotonic anchor matching
+    to prevent a single missed/extra note from shifting all subsequent lyrics.
     """
     if not notes or not units:
+        return notes
+
+    if whisper_tokens and len(whisper_tokens) >= 2:
+        # Match units sequentially to whisper token timestamps when texts agree (or proportionally)
+        tok_idx = 0
+        note_idx = 0
+        n_tok = len(whisper_tokens)
+        n_notes = len(notes)
+        for u_idx, unit in enumerate(units):
+            if note_idx >= n_notes:
+                break
+            # Find matching whisper token ahead (small lookahead window)
+            matched_t: float | None = None
+            for k in range(tok_idx, min(n_tok, tok_idx + 4)):
+                if whisper_tokens[k].text == unit:
+                    matched_t = whisper_tokens[k].start
+                    tok_idx = k + 1
+                    break
+            if matched_t is not None:
+                best_j = note_idx
+                best_d = 0.65
+                for j in range(note_idx, min(n_notes, note_idx + 6)):
+                    d = abs(notes[j].start - matched_t)
+                    if d < best_d:
+                        best_d = d
+                        best_j = j
+                notes[best_j].lyric = unit
+                note_idx = best_j + 1
+            else:
+                notes[note_idx].lyric = unit
+                note_idx += 1
         return notes
 
     start_idx = 0

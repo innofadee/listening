@@ -195,6 +195,7 @@ def main() -> int:
     parser.add_argument("-o", "--output", type=Path, required=True, help="Output .musicxml path")
     parser.add_argument("--title", help="Score title")
     parser.add_argument("--key-fifths", type=int, help="Override key signature fifths (e.g. -1 for F major)")
+    parser.add_argument("--key-mode", choices=["major", "minor"], default="major", help="Mode when --key-fifths is set")
     parser.add_argument("--voice-track", help="Substring to match vocal track name (default: 'voice')")
     parser.add_argument("--pdf", action="store_true", help="Also export PDF via MuseScore")
     args = parser.parse_args()
@@ -233,7 +234,7 @@ def main() -> int:
 
     # Detect or apply key
     if args.key_fifths is not None:
-        key_fifths, key_mode = int(args.key_fifths), "major"
+        key_fifths, key_mode = int(args.key_fifths), args.key_mode
     else:
         chroma = [0.0] * 12
         for st, en, midi in harm_notes:

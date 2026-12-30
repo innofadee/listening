@@ -150,9 +150,12 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
 
     <div id="jobProgWrap" class="card" style="display:none;">
-      <div style="display:flex;justify-content:space-between;font-size:0.82rem;color:#fde68a;margin-bottom:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;color:#fde68a;margin-bottom:6px;gap:8px;">
         <span id="jobProgText">處理中...</span>
-        <span id="jobProgPct"></span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="jobProgPct"></span>
+          <button id="cancelJobBtn" style="padding:2px 9px;font-size:0.76rem;border-color:rgba(248,113,113,0.55);color:#fecaca;">✕ 取消</button>
+        </div>
       </div>
       <div style="height:8px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
         <div id="jobProgBar" style="height:100%;width:20%;background:linear-gradient(90deg,#60a5fa,#34d399);border-radius:999px;transition:width 0.35s ease;"></div>
@@ -211,14 +214,14 @@ HTML_PAGE = """<!DOCTYPE html>
     <!-- Stage 3 -->
     <div class="card">
       <div class="stage-title">
-        <span>3. 編修與匯出（All-in-One Piano Roll）</span>
+        <span>3. 自動校正、編修與匯出（All-in-One Piano Roll）</span>
         <span class="badge" id="jobPill">待命中</span>
       </div>
       <div class="row">
         <button id="openBarsBtn">開啟歌詞對齊（可選）</button>
-        <button class="go" id="openRollBtn" style="flex:1;">🎹 開啟 All-in-One Piano Roll（編修＋匯出 PDF）</button>
+        <button class="go" id="openRollBtn" style="flex:1;">🎹 開啟 All-in-One Piano Roll（✨ 自動校正＋編修＋匯出 PDF）</button>
       </div>
-      <div style="font-size:0.76rem;color:var(--muted);margin-top:8px;">匯出設定（標題、最終調號、移調、小節範圍、反覆記號、補標點、PDF / MuseScore）已全部整合在 Piano Roll 右上角「🎼 匯出 PDF」中。</div>
+      <div style="font-size:0.76rem;color:var(--muted);margin-top:8px;">新建骨架進入 Piano Roll 時會自動套用「鬼音過濾／八度修正／Viterbi 平滑／重複段投票」；你也可隨時在 Piano Roll 右上角點「✨ 自動校正」（支援 Ctrl+Z 復原）或「🎼 匯出 PDF」。</div>
     </div>
 
     <div class="card">
@@ -345,9 +348,25 @@ HTML_PAGE = """<!DOCTYPE html>
       loadLyrics(slug);
       fetchStatus(slug);
     });
-    document.getElementById('fetchBtn').addEventListener('click', () => {
+    document.getElementById('cancelJobBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('cancelJobBtn');
+      btn.disabled = true;
+      btn.textContent = '取消中...';
+      await fetch('/api/cancel', { method: 'POST' });
+      btn.disabled = false;
+      btn.textContent = '✕ 取消';
+      fetchStatus();
+    });
+    document.getElementById('fetchBtn').addEventListener('click', async () => {
       const v = (document.getElementById('urlIn').value || '').trim();
       if (!v) { alert('請貼上 YouTube 連結或本地音檔路徑'); return; }
+      const defaultName = currentSlug || 'my-song';
+      const chosen = window.prompt('請輸入此專案名稱（留空取消）：', defaultName);
+      if (chosen === null) return;
+      const slug = slugify(chosen);
+      if (!slug) { alert('名稱無效，請使用英文、數字或連字號，例如 my-song'); return; }
+      await fetch('/api/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug }) });
+      currentSlug = slug;
       const p = { step: 'fetch' };
       if (v.startsWith('http://') || v.startsWith('https://')) p.url = v;
       else p.audio = v;
@@ -382,6 +401,8 @@ class JobRunner:
         self.label = ""
         self.log = ""
         self.last_error = False
+        self.current_proc: subprocess.Popen | None = None
+        self.cancelled = False
         self.gui_procs: dict[str, subprocess.Popen] = {}
 
     def start_background(self, label: str, cmd: list[str]) -> tuple[bool, str]:
@@ -389,34 +410,63 @@ class JobRunner:
             if self.running:
                 return False, f"目前正在執行：{self.label}"
             self.running = True
+            self.cancelled = False
             self.label = label
             self.last_error = False
             self.log = f"$ {' '.join(cmd)}\n"
 
         def _worker():
+            import os
+            import signal
             try:
                 proc = subprocess.Popen(
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, errors="replace", cwd=str(ROOT_DIR),
+                    start_new_session=True,
                 )
+                with self.lock:
+                    self.current_proc = proc
                 assert proc.stdout is not None
                 for line in proc.stdout:
                     with self.lock:
                         self.log = (self.log + line)[-16000:]
                 rc = proc.wait()
                 with self.lock:
-                    self.log += f"\n--- 結束 (exit code {rc}) ---\n"
-                    self.last_error = rc != 0
+                    if self.cancelled:
+                        self.log += "\n--- 已取消 ---\n"
+                        self.last_error = False
+                    else:
+                        self.log += f"\n--- 結束 (exit code {rc}) ---\n"
+                        self.last_error = rc != 0
             except Exception as exc:
                 with self.lock:
                     self.log += f"\n錯誤：{exc}\n"
                     self.last_error = True
             finally:
                 with self.lock:
+                    self.current_proc = None
                     self.running = False
 
         threading.Thread(target=_worker, daemon=True).start()
         return True, "started"
+
+    def cancel(self) -> bool:
+        import os
+        import signal
+        with self.lock:
+            proc = self.current_proc
+            if not self.running or proc is None:
+                return False
+            self.cancelled = True
+            self.log += "\n正在取消工作...\n"
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        return True
 
     def launch_gui(self, key: str, cmd: list[str]) -> None:
         prev = self.gui_procs.get(key)
@@ -549,6 +599,10 @@ def make_handler(runner: JobRunner):
                 lp.write_text(str(body.get("text") or ""), encoding="utf-8")
                 self._json(200, {"ok": True})
                 return
+            if self.path == "/api/cancel":
+                ok = runner.cancel()
+                self._json(200, {"ok": ok})
+                return
             if self.path == "/api/run":
                 slug = str(body.get("slug") or "").strip()
                 step = str(body.get("step") or "").strip()
@@ -599,13 +653,48 @@ def make_handler(runner: JobRunner):
                                 needs_build = True
                     if needs_build:
                         subprocess.run([*pipe, "--step", "game", "--no-gui"], check=False, cwd=str(ROOT_DIR))
-                    runner.launch_gui("roll", [
-                        PYTHON, str(TOOLS_DIR / "piano_roll.py"),
-                        "--state", str(roll_p),
-                        "--output", str(base / f"{slug}-FINAL.musicxml"),
-                        "--port", "8767",
-                        "--no-browser",
-                    ])
+                        if roll_p.exists():
+                            # Apply automated cleanup/octave/Viterbi/repeat voting on freshly built rolls only
+                            try:
+                                sys.path.insert(0, str(TOOLS_DIR))
+                                from piano_roll import _find_companion_bars_json, refine_pianoroll_state
+                                raw_state = json.loads(roll_p.read_text(encoding="utf-8"))
+                                refined, _stats = refine_pianoroll_state(
+                                    raw_state,
+                                    bars_json=_find_companion_bars_json(roll_p),
+                                )
+                                roll_p.with_suffix(".json.bak").write_bytes(roll_p.read_bytes())
+                                roll_p.write_text(json.dumps(refined, ensure_ascii=False, indent=2), encoding="utf-8")
+                            except Exception:
+                                pass
+                    # Prefer native pywebview window when running inside desktop mode
+                    desktop_py = TOOLS_DIR / "desktop.py"
+                    has_webview = False
+                    try:
+                        import webview as _wv  # noqa: F401
+                        has_webview = True
+                    except ImportError:
+                        pass
+                    if has_webview and desktop_py.exists():
+                        subprocess.Popen(
+                            [
+                                sys.executable, str(desktop_py),
+                                "--mode", "roll",
+                                "--state", str(roll_p),
+                                "--output", str(base / f"{slug}-FINAL.musicxml"),
+                                "--port", "8767",
+                            ],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                    else:
+                        runner.launch_gui("roll", [
+                            PYTHON, str(TOOLS_DIR / "piano_roll.py"),
+                            "--state", str(roll_p),
+                            "--output", str(base / f"{slug}-FINAL.musicxml"),
+                            "--port", "8767",
+                            "--no-browser",
+                        ])
                     self._json(200, {"ok": True})
                     return
                 self._json(400, {"error": f"Unknown step: {step}"})

@@ -630,6 +630,7 @@ def main() -> int:
     parser.add_argument("midi", type=Path, help="Input MuScriptor .mid file")
     parser.add_argument("-o", "--output", type=Path, help="Output path prefix (default: output/<midi-stem>)")
     parser.add_argument("--key-fifths", type=int, help="Override key signature fifths (e.g. -1 for F major)")
+    parser.add_argument("--key-mode", choices=["major", "minor"], default="major", help="Mode when --key-fifths is set")
     parser.add_argument("--window", type=int, default=4, help="Phrase window size in bars for section clustering (default: 4)")
     parser.add_argument("--min-sim", type=float, default=0.76, help="Minimum similarity to group phrases as repeats (default: 0.76)")
     args = parser.parse_args()
@@ -680,7 +681,7 @@ def main() -> int:
     total_bars = max(1, int(math.ceil(total_beats / beats_per_bar)))
 
     if args.key_fifths is not None:
-        key_fifths, key_mode = int(args.key_fifths), "major"
+        key_fifths, key_mode = int(args.key_fifths), args.key_mode
     else:
         chroma = [0.0] * 12
         for st, en, midi in harm_notes:
