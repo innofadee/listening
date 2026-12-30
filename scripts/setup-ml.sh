@@ -51,6 +51,21 @@ fi
 
 "$VENV_DIR/bin/pip" install -e "$MUSCRIPTOR_DIR"
 
+# Auto-detect AMD ROCm GPU when no NVIDIA GPU is present so PyTorch doesn't fall back to CPU.
+if [ -n "${TORCH_INDEX_URL:-}" ]; then
+  echo "Installing PyTorch from TORCH_INDEX_URL=$TORCH_INDEX_URL ..."
+  "$VENV_DIR/bin/pip" install --force-reinstall torch torchaudio --index-url "$TORCH_INDEX_URL"
+elif ! command -v nvidia-smi >/dev/null 2>&1 && [ -e /dev/kfd ] && grep -qs "DRIVER=amdgpu" /sys/class/drm/card*/device/uevent; then
+  if "$VENV_DIR/bin/python" -c "import torch; raise SystemExit(0 if getattr(torch.version, 'hip', None) else 1)" 2>/dev/null; then
+    echo "✓ PyTorch ROCm build already installed."
+  else
+    ROCM_INDEX="${LISTENING_ROCM_INDEX:-https://download.pytorch.org/whl/rocm7.2}"
+    echo "Detected AMD GPU (/dev/kfd + amdgpu); installing PyTorch ROCm wheel from: $ROCM_INDEX"
+    "$VENV_DIR/bin/pip" uninstall -y torch torchaudio torchvision >/dev/null 2>&1 || true
+    "$VENV_DIR/bin/pip" install torch torchaudio --index-url "$ROCM_INDEX"
+  fi
+fi
+
 echo ""
 echo "✓ Done! Heavy ML packages installed in: $VENV_DIR"
 echo "  Patched MuScriptor repo:             $MUSCRIPTOR_DIR"
