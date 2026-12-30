@@ -9,6 +9,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+from listening.paths import get_data_dir
+
 
 class JobRunner:
     """Run a single background CLI job at a time with live log capture and cancellation."""
@@ -35,13 +37,17 @@ class JobRunner:
 
         def _worker() -> None:
             try:
+                run_cwd = self.root_dir
+                if str(run_cwd).startswith("/nix/store/"):
+                    run_cwd = get_data_dir(self.root_dir)
+                    run_cwd.mkdir(parents=True, exist_ok=True)
                 proc = subprocess.Popen(
                     cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                     errors="replace",
-                    cwd=str(self.root_dir),
+                    cwd=str(run_cwd),
                     start_new_session=True,
                 )
                 with self.lock:

@@ -82,7 +82,9 @@ def run_in_nix(cmd: list[str]) -> None:
         return
     full = ["nix", "develop", flake_ref(ROOT_DIR), "--no-write-lock-file", "-c", *cmd]
     print("→", " ".join(full))
-    subprocess.run(full, check=True)
+    run_cwd = get_data_dir(ROOT_DIR) if str(ROOT_DIR).startswith("/nix/store/") else ROOT_DIR
+    run_cwd.mkdir(parents=True, exist_ok=True)
+    subprocess.run(full, check=True, cwd=str(run_cwd))
 
 
 def step_fetch(p: dict[str, Path], url: str | None, audio: Path | None) -> None:

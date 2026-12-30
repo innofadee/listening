@@ -364,7 +364,11 @@ HTML_PAGE = """<!DOCTYPE html>
           <input id="pmImportMidIn" type="file" accept=".mid,.midi" style="display:none;" />
         </div>
       </div>
-      <div id="pmLog" style="background:#11111b;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.75rem;color:#cdd6f4;height:130px;overflow-y:auto;white-space:pre-wrap;">尚未執行任何工作。</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <span style="font-size:0.74rem;color:var(--muted);">執行日誌（可反白複製）</span>
+        <button id="pmCopyLogBtn" style="padding:2px 8px;font-size:0.72rem;" title="複製日誌內容">📋 複製日誌</button>
+      </div>
+      <div id="pmLog" style="background:#11111b;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.75rem;color:#cdd6f4;height:130px;overflow-y:auto;white-space:pre-wrap;user-select:text;-webkit-user-select:text;cursor:text;">尚未執行任何工作。</div>
     </div>
   </div>
 
@@ -2241,6 +2245,21 @@ HTML_PAGE = """<!DOCTYPE html>
     });
     document.getElementById('pmCloseBtn').addEventListener('click', () => {
       projectModal.style.display = 'none';
+    });
+    document.getElementById('pmCopyLogBtn').addEventListener('click', async () => {
+      const txt = document.getElementById('pmLog').textContent || '';
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('已複製日誌');
+      } catch (_) {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById('pmLog'));
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('copy');
+        showToast('已複製日誌');
+      }
     });
     document.getElementById('pmSongSel').addEventListener('change', (e) => { pmSlug = e.target.value; pmRefresh(); });
     async function openProjectFolder(slugOverride = '') {
