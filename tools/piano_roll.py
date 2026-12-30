@@ -50,7 +50,7 @@ PC_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(ROOT_DIR / "tools"))
-from listening.paths import get_data_dir, get_songs_dir, get_venv_dir, open_folder_in_file_manager, resolve_audio_path  # noqa: E402
+from listening.paths import flake_ref, get_data_dir, get_songs_dir, get_venv_dir, open_folder_in_file_manager, resolve_audio_path  # noqa: E402
 
 HTML_PAGE = """<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -3454,7 +3454,7 @@ def make_handler(state_path: Path | None, out_xml: Path | None):
                         self._json(404, {"error": f"找不到安裝腳本：{setup_sh}"})
                         return
                     if (ROOT_DIR / "flake.nix").exists() and shutil.which("nix"):
-                        cmd = ["nix", "develop", f"path:{ROOT_DIR}", "--no-write-lock-file", "-c", "bash", str(setup_sh)]
+                        cmd = ["nix", "develop", flake_ref(ROOT_DIR), "--no-write-lock-file", "-c", "bash", str(setup_sh)]
                     else:
                         cmd = ["bash", str(setup_sh)]
                     ok, msg = job_runner.start_background("安裝本機 ML 環境", cmd)

@@ -76,3 +76,14 @@ def resolve_audio_path(rel_or_abs: str, root_dir: Path, state_path: Path | None 
         if cand.exists():
             return cand
     return (get_data_dir(root_dir) / p).resolve()
+
+
+def flake_ref(root_dir: Path) -> str:
+    """Return a Nix flake reference for root_dir, handling /nix/store/<pkg>/... subpaths."""
+    parts = root_dir.parts
+    if len(parts) >= 4 and parts[1] == "nix" and parts[2] == "store":
+        store_root = Path(*parts[:4])
+        sub = root_dir.relative_to(store_root)
+        if sub.parts:
+            return f"path:{store_root}?dir={sub.as_posix()}"
+    return f"path:{root_dir}"

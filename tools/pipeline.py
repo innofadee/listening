@@ -33,7 +33,7 @@ TOOLS_DIR = ROOT_DIR / "tools"
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from listening.paths import get_data_dir, get_songs_dir, get_venv_dir
+from listening.paths import flake_ref, get_data_dir, get_songs_dir, get_venv_dir
 
 
 VENV_DIR = get_venv_dir(ROOT_DIR)
@@ -80,7 +80,7 @@ def run_in_nix(cmd: list[str]) -> None:
     if shutil.which(cmd[0]) or not (ROOT_DIR / "flake.nix").exists():
         run_cmd(cmd)
         return
-    full = ["nix", "develop", f"path:{ROOT_DIR}", "-c", *cmd]
+    full = ["nix", "develop", flake_ref(ROOT_DIR), "--no-write-lock-file", "-c", *cmd]
     print("→", " ".join(full))
     subprocess.run(full, check=True)
 

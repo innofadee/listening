@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from listening.paths import get_data_dir, get_songs_dir, get_venv_dir, open_folder_in_file_manager
+from listening.paths import flake_ref, get_data_dir, get_songs_dir, get_venv_dir, open_folder_in_file_manager
 
 
 class PathsTests(unittest.TestCase):
@@ -52,6 +52,15 @@ class PathsTests(unittest.TestCase):
                 self.assertTrue(target.is_dir())
                 popen_mock.assert_called_once()
                 self.assertEqual(popen_mock.call_args[0][0], ["/usr/bin/luciole", str(target)])
+
+    def test_flake_ref_handles_nix_store_subpath(self):
+        store_dir = Path("/nix/store/abc123-listening-0.2.0/share/listening")
+        self.assertEqual(
+            flake_ref(store_dir),
+            "path:/nix/store/abc123-listening-0.2.0?dir=share/listening",
+        )
+        repo_dir = Path("/home/fung/projects/listening")
+        self.assertEqual(flake_ref(repo_dir), "path:/home/fung/projects/listening")
 
 
 if __name__ == "__main__":
