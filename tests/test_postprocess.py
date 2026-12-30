@@ -6,6 +6,7 @@ from listening.postprocess import (
     compute_vocal_range,
     diatonic_pitch_classes,
     filter_ghost_notes,
+    filter_voice_hallucinations,
     fold_octaves_to_range,
     fuse_notes_with_f0,
     smooth_pitches_viterbi,
@@ -189,6 +190,29 @@ class PostprocessTests(unittest.TestCase):
         self.assertEqual(len(bass_notes), 1)
         game_midis = [n["midi"] for n in refined["notes"] if n["layer"] == "game"]
         self.assertEqual(game_midis, [60, 64, 67, 64])
+
+    def test_filter_voice_hallucinations_removes_loops_and_stuck_notes(self):
+        notes = [
+            # Normal phrase with 3 repeated pitches (must be kept)
+            {"midi": 60, "startBeat": 0.0, "endBeat": 0.5},
+            {"midi": 60, "startBeat": 0.5, "endBeat": 1.0},
+            {"midi": 60, "startBeat": 1.0, "endBeat": 1.5},
+            {"midi": 64, "startBeat": 1.5, "endBeat": 2.0},
+            # Stuck long note (> 6 beats, dropped)
+            {"midi": 72, "startBeat": 4.0, "endBeat": 12.0},
+            # Bass hallucination (< 48, dropped)
+            {"midi": 40, "startBeat": 14.0, "endBeat": 15.0},
+        ]
+        # Degenerate 10-note monotone repetition loop (dropped)
+        for i in range(10):
+            notes.append({"midi": 79, "startBeat": 20.0 + i * 0.5, "endBeat": 20.4 + i * 0.5})
+        kept, stats = filter_voice_hallucinations(notes)
+        self.assertEqual(stats["raw"], 16)
+        self.assertEqual(stats["kept"], 4)
+        self.assertEqual(stats["droppedBasic"], 2)
+        self.assertEqual(stats["droppedLoopNotes"], 10)
+        self.assertEqual(len(stats["droppedLoops"]), 1)
+        self.assertEqual([n["midi"] for n in kept], [60, 60, 60, 64])
 
 
 if __name__ == "__main__":

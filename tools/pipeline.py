@@ -321,11 +321,31 @@ def step_voice(p: dict[str, Path]) -> None:
                 "lyric": "",
             })
             next_id += 1
+        sys.path.insert(0, str(ROOT_DIR))
+        from listening.postprocess import (
+            apply_backing_beat_shift,
+            estimate_audio_beat_shift,
+            fill_empty_chords,
+            filter_voice_hallucinations,
+        )
+        sky_notes, vf_stats = filter_voice_hallucinations(sky_notes)
+        if vf_stats["droppedBasic"] or vf_stats["droppedLoopNotes"]:
+            print(
+                f"  ✓ Filtered {vf_stats['droppedBasic']} out-of-range/stuck notes "
+                f"and {vf_stats['droppedLoopNotes']} repetition-loop notes "
+                f"({len(vf_stats['droppedLoops'])} loops)"
+            )
+            for lp in vf_stats["droppedLoops"][:6]:
+                print(
+                    f"    - loop beat {lp['startBeat']}..{lp['endBeat']} "
+                    f"midi={lp['midi']} (x{lp['count']})"
+                )
+        if not sky_notes:
+            print("  ⚠ All voice.mid notes were filtered out — keeping existing voice layer.")
+            return
         # Replace old voice layer, keep backing/chords intact
         others = [n for n in state.get("notes", []) if n.get("layer") != "voice"]
         state["notes"] = sorted(others + sky_notes, key=lambda x: (float(x["startBeat"]), -int(x["midi"])))
-        sys.path.insert(0, str(ROOT_DIR))
-        from listening.postprocess import apply_backing_beat_shift, estimate_audio_beat_shift, fill_empty_chords
         sh = estimate_audio_beat_shift(p["source_wav"], sky_notes, bpm)
         if abs(sh) >= 1e-6:
             apply_backing_beat_shift(state, sh)

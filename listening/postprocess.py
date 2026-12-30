@@ -684,3 +684,70 @@ def clean_melody_notes(
             range_bounds=bounds,
         )
     return cleaned
+
+
+def filter_voice_hallucinations(
+    notes: list[dict],
+    *,
+    max_same_pitch_run: int = 8,
+    max_note_beats: float = 6.0,
+    gap_reset_beats: float = 2.0,
+    min_pitch: int = 48,
+    max_pitch: int = 88,
+) -> tuple[list[dict], dict]:
+    """Drop degenerate vocal transcription artifacts (out-of-range, stuck notes, repetition loops).
+
+    Transformer decoders like MuScriptor `--instruments voice` can enter monotone repetition loops
+    on long tracks or quiet/instrumental passages. This filter removes:
+      1. Notes outside [min_pitch, max_pitch] (e.g. bass hallucinations)
+      2. Single notes held longer than `max_note_beats`
+      3. Contiguous runs of >= `max_same_pitch_run` identical pitches (separated by <= `gap_reset_beats`)
+    """
+    ordered = sorted(notes, key=lambda n: (float(n["startBeat"]), -int(n["midi"])))
+    basic = [
+        n
+        for n in ordered
+        if min_pitch <= int(n["midi"]) <= max_pitch
+        and (float(n["endBeat"]) - float(n["startBeat"])) <= max_note_beats
+    ]
+    dropped_basic = len(ordered) - len(basic)
+
+    runs: list[list[dict]] = []
+    cur: list[dict] = []
+    for n in basic:
+        if (
+            cur
+            and int(n["midi"]) == int(cur[-1]["midi"])
+            and (float(n["startBeat"]) - float(cur[-1]["endBeat"])) <= gap_reset_beats
+        ):
+            cur.append(n)
+        else:
+            if cur:
+                runs.append(cur)
+            cur = [n]
+    if cur:
+        runs.append(cur)
+
+    kept: list[dict] = []
+    dropped_loops: list[dict] = []
+    dropped_loop_notes = 0
+    for r in runs:
+        if len(r) >= max_same_pitch_run:
+            dropped_loop_notes += len(r)
+            dropped_loops.append({
+                "startBeat": round(float(r[0]["startBeat"]), 2),
+                "endBeat": round(float(r[-1]["endBeat"]), 2),
+                "midi": int(r[0]["midi"]),
+                "count": len(r),
+            })
+        else:
+            kept.extend(r)
+
+    stats = {
+        "raw": len(ordered),
+        "kept": len(kept),
+        "droppedBasic": dropped_basic,
+        "droppedLoopNotes": dropped_loop_notes,
+        "droppedLoops": dropped_loops,
+    }
+    return kept, stats
