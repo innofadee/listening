@@ -92,8 +92,17 @@ def step_fetch(p: dict[str, Path], url: str | None, audio: Path | None) -> None:
     if audio:
         run_in_nix(["ffmpeg", "-y", "-i", str(audio), "-ar", "44100", "-ac", "2", str(p["source_wav"])])
     elif url:
+        import os
         raw_dl = p["dir"] / "download.%(ext)s"
-        run_in_nix(["yt-dlp", "-x", "--audio-format", "wav", "-o", str(raw_dl), url])
+        yt_cmd = ["yt-dlp", "-x", "--audio-format", "wav"]
+        cookies_file = os.environ.get("LISTENING_YTDLP_COOKIES", "").strip()
+        cookies_browser = os.environ.get("LISTENING_YTDLP_COOKIES_FROM_BROWSER", "").strip()
+        if cookies_file:
+            yt_cmd.extend(["--cookies", cookies_file])
+        elif cookies_browser:
+            yt_cmd.extend(["--cookies-from-browser", cookies_browser])
+        yt_cmd.extend(["-o", str(raw_dl), url])
+        run_in_nix(yt_cmd)
         dl_wav = p["dir"] / "download.wav"
         if dl_wav.exists():
             run_in_nix(["ffmpeg", "-y", "-i", str(dl_wav), "-ar", "44100", "-ac", "2", str(p["source_wav"])])
