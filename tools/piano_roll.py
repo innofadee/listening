@@ -314,7 +314,10 @@ HTML_PAGE = """<!DOCTYPE html>
         <span id="pmB_separate" style="padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);">4 分離人聲</span>
         <span id="pmB_roll" style="padding:2px 8px;border-radius:999px;background:var(--panel-2);color:var(--muted);">5 Piano Roll</span>
       </div>
-      <div id="pmNextHint" style="margin-bottom:10px;padding:6px 10px;border-radius:8px;background:rgba(137,180,250,0.12);border:1px solid rgba(137,180,250,0.28);font-size:0.78rem;color:#cdd6f4;">💡 下一步建議：載入歌曲後會自動提示該按哪一顆按鈕。</div>
+      <div id="pmNextHintWrap" style="display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px;padding:6px 10px;border-radius:8px;background:rgba(137,180,250,0.12);border:1px solid rgba(137,180,250,0.28);font-size:0.78rem;color:#cdd6f4;">
+        <span id="pmNextHint">💡 下一步建議：載入歌曲後會自動提示該按哪一顆按鈕。</span>
+        <button id="pmSetupMlBtn" style="display:none;flex-shrink:0;padding:3px 9px;font-size:0.74rem;background:var(--amber);border-color:var(--amber);color:#11111b;" title="在 ~/.local/share/listening/ 建立 ML 環境並自動 clone/patch MuScriptor">🛠 安裝 ML 環境</button>
+      </div>
       <div id="pmProgWrap" style="display:none;margin-bottom:10px;">
         <div style="display:flex;justify-content:space-between;font-size:0.76rem;color:#f9e2af;margin-bottom:4px;">
           <span id="pmProgText">處理中...</span>
@@ -2121,9 +2124,17 @@ HTML_PAGE = """<!DOCTYPE html>
         el.style.background = done ? 'rgba(166,227,161,0.18)' : 'var(--panel-2)';
         el.style.color = done ? '#a6e3a1' : 'var(--muted)';
       });
+      const setupBtn = document.getElementById('pmSetupMlBtn');
       const hintEl = document.getElementById('pmNextHint');
+      const mlReady = st.mlReady !== false;
+      if (setupBtn) {
+        setupBtn.style.display = mlReady ? 'none' : 'inline-block';
+        setupBtn.disabled = !!job.running;
+      }
       if (hintEl) {
-        if (!steps.fetch) {
+        if (!mlReady) {
+          hintEl.textContent = '⚠️ 尚未安裝本機 ML 環境：點右側「🛠 安裝 ML 環境」自動建置，或改用下方「🌐 網頁 MuScriptor + 📥 匯入 .mid」';
+        } else if (!steps.fetch) {
           hintEl.textContent = '💡 下一步：① 貼上 YouTube 連結或音檔路徑 → 按「匯入音訊」';
         } else if (!steps.muscriptor || !steps.analyze || !steps.separate) {
           hintEl.textContent = '💡 下一步：② 直接按「⚡ 一鍵補齊」（會跑 MuScriptor large + 分析 + 分離人聲）';
@@ -2228,8 +2239,8 @@ HTML_PAGE = """<!DOCTYPE html>
       pmRefresh();
     });
     async function pmRunStep(step) {
-      const slug = pmSlug || document.getElementById('pmSongSel').value;
-      if (!slug) { showToast('請先選擇或匯入一首歌', true); return; }
+      const slug = pmSlug || document.getElementById('pmSongSel').value || '';
+      if (!slug && step !== 'setup_ml') { showToast('請先選擇或匯入一首歌', true); return; }
       const resp = await fetch('/api/project/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2244,6 +2255,7 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('pmFastBtn').addEventListener('click', () => pmRunStep('fast'));
     document.getElementById('pmSepBtn').addEventListener('click', () => pmRunStep('separate'));
     document.getElementById('pmVoiceBtn').addEventListener('click', () => pmRunStep('voice'));
+    document.getElementById('pmSetupMlBtn').addEventListener('click', () => pmRunStep('setup_ml'));
     document.getElementById('pmCancelBtn').addEventListener('click', async () => {
       await fetch('/api/project/cancel', { method: 'POST' });
       showToast('已送出取消請求');
@@ -2944,11 +2956,16 @@ def make_handler(state_path: Path, out_xml: Path):
                         pass
                 if vals:
                     gpu_pct = max(vals)
+                ml_ready = (
+                    (ROOT_DIR / ".venv" / "bin" / "muscriptor").exists()
+                    or (Path.home() / ".local" / "share" / "listening" / "venv" / "bin" / "muscriptor").exists()
+                )
                 self._json(200, {
                     "songs": list_songs(),
                     "currentSlug": cur_slug,
                     "steps": step_status(cur_slug) if cur_slug else {},
                     "gpuPct": gpu_pct,
+                    "mlReady": ml_ready,
                     "job": job_runner.snapshot(),
                 })
                 return
@@ -3053,6 +3070,17 @@ def make_handler(state_path: Path, out_xml: Path):
                 body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
                 slug = str(body.get("slug") or "").strip()
                 step = str(body.get("step") or "").strip()
+                if step == "setup_ml":
+                    setup_sh = ROOT_DIR / "scripts" / "setup-ml.sh"
+                    if not setup_sh.exists():
+                        self._json(404, {"error": f"找不到安裝腳本：{setup_sh}"})
+                        return
+                    ok, msg = job_runner.start_background(
+                        "安裝本機 ML 環境",
+                        ["nix", "develop", f"path:{ROOT_DIR}", "-c", "bash", str(setup_sh)],
+                    )
+                    self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
                 if not slug:
                     self._json(400, {"error": "Missing slug"})
                     return
