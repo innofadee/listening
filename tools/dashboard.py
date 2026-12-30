@@ -23,9 +23,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SONGS_DIR = ROOT_DIR / "songs"
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from listening.paths import get_songs_dir
+
+SONGS_DIR = get_songs_dir(ROOT_DIR)
 TOOLS_DIR = ROOT_DIR / "tools"
-PYTHON = str(ROOT_DIR / ".venv" / "bin" / "python")
+VENV_PY = Path.home() / ".local" / "share" / "listening" / "venv" / "bin" / "python"
+if (ROOT_DIR / ".venv" / "bin" / "python").exists():
+    PYTHON = str(ROOT_DIR / ".venv" / "bin" / "python")
+elif VENV_PY.exists():
+    PYTHON = str(VENV_PY)
+else:
+    PYTHON = sys.executable
 if not Path(PYTHON).exists():
     PYTHON = sys.executable
 

@@ -51,6 +51,10 @@
             pkgs.libpulseaudio
             pkgs.pipewire
           ];
+          runtimeBinPath = pkgs.lib.makeBinPath [
+            pkgs.ffmpeg
+            pkgs.yt-dlp
+          ];
           desktopItem = pkgs.makeDesktopItem {
             name = "listening";
             desktopName = "listening";
@@ -76,10 +80,8 @@
 
               cat > $out/bin/listening <<EOF
               #!${pkgs.bash}/bin/bash
-              DIR="''${LISTENING_HOME:-\$HOME/projects/innofadee/listening}"
-              if [ ! -f "\$DIR/tools/desktop.py" ]; then
-                DIR="$out/share/listening"
-              fi
+              DIR="''${LISTENING_HOME:-$out/share/listening}"
+              export PATH="${runtimeBinPath}\''${PATH:+:\$PATH}"
               export GI_TYPELIB_PATH="${giTypelibPath}\''${GI_TYPELIB_PATH:+:\$GI_TYPELIB_PATH}"
               export GST_PLUGIN_SYSTEM_PATH_1_0="${gstPluginPath}\''${GST_PLUGIN_SYSTEM_PATH_1_0:+:\$GST_PLUGIN_SYSTEM_PATH_1_0}"
               export LD_LIBRARY_PATH="${runtimeLibPath}\''${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"

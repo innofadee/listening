@@ -26,6 +26,8 @@ if str(ROOT_DIR) not in sys.path:
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from listening.paths import get_songs_dir
+
 
 def _wait_for_port(url: str, timeout: float = 8.0) -> bool:
     deadline = time.monotonic() + timeout
@@ -73,7 +75,7 @@ def _start_pianoroll_server(state_path: Path, out_xml: Path, port: int) -> tuple
 
 def _pick_default_state() -> tuple[Path | None, Path | None]:
     """Find the most recently modified `*-pianoroll.json` under songs/."""
-    songs_dir = ROOT_DIR / "songs"
+    songs_dir = get_songs_dir(ROOT_DIR)
     if not songs_dir.exists():
         return None, None
     cands = sorted(

@@ -34,6 +34,10 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 TOOLS_DIR = ROOT_DIR / "tools"
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from listening.paths import get_data_dir, get_songs_dir
 
 
 def _find_venv_dir() -> Path:
@@ -53,7 +57,7 @@ MUSCRIPTOR_BIN = str(VENV_DIR / "bin" / "muscriptor")
 
 
 def song_paths(slug: str) -> dict[str, Path]:
-    base = ROOT_DIR / "songs" / slug
+    base = get_songs_dir(ROOT_DIR) / slug
     return {
         "dir": base,
         "source_wav": base / "source.wav",
@@ -74,8 +78,9 @@ def song_paths(slug: str) -> dict[str, Path]:
 
 
 def rel_to_root(p: Path) -> str:
+    data_dir = get_data_dir(ROOT_DIR)
     try:
-        return str(p.resolve().relative_to(ROOT_DIR.resolve()))
+        return str(p.resolve().relative_to(data_dir.resolve()))
     except ValueError:
         return str(p.resolve())
 
@@ -86,6 +91,10 @@ def run_cmd(cmd: list[str]) -> None:
 
 
 def run_in_nix(cmd: list[str]) -> None:
+    import shutil
+    if shutil.which(cmd[0]) or not (ROOT_DIR / "flake.nix").exists():
+        run_cmd(cmd)
+        return
     full = ["nix", "develop", f"path:{ROOT_DIR}", "-c", *cmd]
     print("→", " ".join(full))
     subprocess.run(full, check=True)

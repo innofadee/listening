@@ -47,7 +47,10 @@ from listening.transcription import (
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PC_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"]
 
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 sys.path.insert(0, str(ROOT_DIR / "tools"))
+from listening.paths import get_songs_dir, resolve_audio_path  # noqa: E402
 from muscriptor_to_musicxml import compute_symbolic_chords, read_track_notes_beats  # noqa: E402
 
 HTML_PAGE = """<!DOCTYPE html>
@@ -2829,7 +2832,7 @@ def refine_pianoroll_state(
 
     # Auto-align MuScriptor MIDI layers & chords directly to source.wav onset envelope (no GAME needed)
     mix_rel = (new_data.get("audio") or {}).get("mix") or ""
-    mix_wav = (ROOT_DIR / mix_rel).resolve() if mix_rel else None
+    mix_wav = resolve_audio_path(mix_rel, ROOT_DIR, state_path) if mix_rel else None
     midi_shift = 0.0
     if mix_wav is not None and mix_wav.exists() and new_data["notes"]:
         midi_shift = estimate_audio_beat_shift(mix_wav, new_data["notes"], bpm)
@@ -2942,7 +2945,7 @@ def make_handler(state_path: Path, out_xml: Path):
                 return
             if parsed.path == "/api/projects":
                 from dashboard import list_songs, step_status
-                songs_dir = ROOT_DIR / "songs"
+                songs_dir = get_songs_dir(ROOT_DIR)
                 qs = urllib.parse.parse_qs(parsed.query)
                 cur_slug = (qs.get("slug") or [""])[0] or (
                     state_box["state_path"].parent.name if state_box["state_path"].parent.parent == songs_dir else ""
@@ -2980,7 +2983,7 @@ def make_handler(state_path: Path, out_xml: Path):
                     if not rel:
                         self.send_error(404)
                         return
-                    wav_path = (ROOT_DIR / rel).resolve()
+                    wav_path = resolve_audio_path(rel, ROOT_DIR, state_box["state_path"])
                     if not wav_path.exists():
                         self.send_error(404)
                         return
@@ -2994,7 +2997,7 @@ def make_handler(state_path: Path, out_xml: Path):
                 if not rel:
                     self.send_error(404)
                     return
-                self._serve_wav((ROOT_DIR / rel).resolve())
+                self._serve_wav(resolve_audio_path(rel, ROOT_DIR, state_box["state_path"]))
                 return
             self.send_error(404)
 
@@ -3002,7 +3005,7 @@ def make_handler(state_path: Path, out_xml: Path):
             if self.path == "/api/project/open-folder":
                 length = int(self.headers.get("Content-Length") or "0")
                 body = json.loads(self.rfile.read(length).decode("utf-8") or "{}") if length > 0 else {}
-                songs_dir = (ROOT_DIR / "songs").resolve()
+                songs_dir = get_songs_dir(ROOT_DIR).resolve()
                 slug = str(body.get("slug") or "").strip()
                 if slug:
                     target = (songs_dir / slug).resolve()
@@ -3042,7 +3045,7 @@ def make_handler(state_path: Path, out_xml: Path):
                     self._json(400, {"error": "缺少專案名稱或 MIDI 檔案內容"})
                     return
                 try:
-                    songs_dir = (ROOT_DIR / "songs").resolve()
+                    songs_dir = get_songs_dir(ROOT_DIR).resolve()
                     base = (songs_dir / slug).resolve()
                     base.relative_to(songs_dir)
                     base.mkdir(parents=True, exist_ok=True)
@@ -3084,7 +3087,7 @@ def make_handler(state_path: Path, out_xml: Path):
                 if not slug:
                     self._json(400, {"error": "Missing slug"})
                     return
-                songs_dir = ROOT_DIR / "songs"
+                songs_dir = get_songs_dir(ROOT_DIR)
                 tools_dir = ROOT_DIR / "tools"
                 venv_py = ROOT_DIR / ".venv" / "bin" / "python"
                 py_exe = str(venv_py) if venv_py.exists() else sys.executable
