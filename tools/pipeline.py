@@ -34,9 +34,22 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 TOOLS_DIR = ROOT_DIR / "tools"
-PYTHON = str(ROOT_DIR / ".venv" / "bin" / "python")
-if not Path(PYTHON).exists():
-    PYTHON = sys.executable
+
+
+def _find_venv_dir() -> Path:
+    candidates = [
+        ROOT_DIR / ".venv",
+        Path.home() / ".local" / "share" / "listening" / "venv",
+    ]
+    for cand in candidates:
+        if (cand / "bin" / "python").exists():
+            return cand
+    return ROOT_DIR / ".venv"
+
+
+VENV_DIR = _find_venv_dir()
+PYTHON = str(VENV_DIR / "bin" / "python") if (VENV_DIR / "bin" / "python").exists() else sys.executable
+MUSCRIPTOR_BIN = str(VENV_DIR / "bin" / "muscriptor")
 
 
 def song_paths(slug: str) -> dict[str, Path]:
@@ -191,7 +204,7 @@ print(f"✓ Fast grid ready: BPM={{bpm}}, offset={{offset_sec}}s, key_fifths={{k
 def step_muscriptor(p: dict[str, Path]) -> None:
     if not p["source_wav"].exists():
         raise SystemExit(f"Missing {p['source_wav']}. Run --step fetch first.")
-    musc = str(ROOT_DIR / ".venv" / "bin" / "muscriptor")
+    musc = MUSCRIPTOR_BIN
     # ALWAYS transcribe the untouched full mix source.wav (never separated stems!)
     # Use `large` in bfloat16 (CPU-first loading patch in _work/muscriptor fits 8GB VRAM).
     run_in_nix([
@@ -207,7 +220,7 @@ def step_voice(p: dict[str, Path]) -> None:
     and merge its skyline lead notes into `<slug>-pianoroll.json` (preserving chords/backing)."""
     if not p["source_wav"].exists():
         raise SystemExit(f"Missing {p['source_wav']}. Run --step fetch first.")
-    musc = str(ROOT_DIR / ".venv" / "bin" / "muscriptor")
+    musc = MUSCRIPTOR_BIN
     run_in_nix([
         musc, "transcribe", str(p["source_wav"]),
         "--instruments", "voice",

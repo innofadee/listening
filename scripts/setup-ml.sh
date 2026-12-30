@@ -1,25 +1,70 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Bootstrap the Python ML virtualenv for Listening on a new machine.
-# Run inside `nix develop`:  nix develop -c bash scripts/setup-ml.sh
+# Bootstrap the Python ML (Machine Learning) environment for Listening on a new computer.
+# Installs large ML libraries outside the git repo & Nix store (default: ~/.local/share/listening/).
+#
+# Usage:
+#   nix develop path:. -c bash scripts/setup-ml.sh
 #
 # Optional env vars:
-#   VENV_DIR=/path/to/venv   (default: ./.venv)
-#   TORCH_BACKEND=rocm|cuda|cpu  (default: auto-detect)
+#   LISTENING_DATA_DIR=/path/to/data   (default: $HOME/.local/share/listening)
+#   VENV_DIR=/path/to/venv             (default: $LISTENING_DATA_DIR/venv)
+#   MUSCRIPTOR_DIR=/path/to/muscriptor (default: $LISTENING_DATA_DIR/muscriptor)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VENV_DIR="${VENV_DIR:-$ROOT_DIR/.venv}"
+DATA_DIR="${LISTENING_DATA_DIR:-$HOME/.local/share/listening}"
+VENV_DIR="${VENV_DIR:-$DATA_DIR/venv}"
+MUSCRIPTOR_DIR="${MUSCRIPTOR_DIR:-$DATA_DIR/muscriptor}"
+PATCH_FILE="$ROOT_DIR/scripts/patches/muscriptor-cpu-load.patch"
+
+mkdir -p "$DATA_DIR"
 
 echo "🎧 Setting up Listening ML virtualenv at: $VENV_DIR"
 python3 -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --upgrade pip
 "$VENV_DIR/bin/pip" install -e "$ROOT_DIR[all]" mido
 
-if [ -d "$ROOT_DIR/_work/muscriptor" ]; then
-  echo "Installing local patched MuScriptor..."
-  "$VENV_DIR/bin/pip" install -e "$ROOT_DIR/_work/muscriptor"
+if [ ! -d "$MUSCRIPTOR_DIR" ]; then
+  echo "Cloning MuScriptor into: $MUSCRIPTOR_DIR"
+  git clone https://github.com/muscriptor/muscriptor.git "$MUSCRIPTOR_DIR"
 fi
 
-echo "✓ Done! Heavy ML packages installed in $VENV_DIR"
-echo "  (For MuScriptor-large, log in once via: huggingface-cli login)"
+if [ -f "$PATCH_FILE" ]; then
+  if git -C "$MUSCRIPTOR_DIR" apply --check "$PATCH_FILE" 2>/dev/null; then
+    echo "Applying 8GB VRAM bfloat16 CPU-first loading patch..."
+    git -C "$MUSCRIPTOR_DIR" apply "$PATCH_FILE"
+  else
+    echo "Patch already applied (or upstream changed) — skipping."
+  fi
+fi
+
+"$VENV_DIR/bin/pip" install -e "$MUSCRIPTOR_DIR"
+
+echo ""
+echo "✓ Done! Heavy ML packages installed in: $VENV_DIR"
+echo "  Patched MuScriptor repo:             $MUSCRIPTOR_DIR"
+echo ""
+
+# Optional interactive HuggingFace login (never hardcode tokens in code/git!)
+HF_BIN="$VENV_DIR/bin/hf"
+if [ -x "$HF_BIN" ]; then
+  if "$HF_BIN" auth whoami >/dev/null 2>&1; then
+    echo "✓ HuggingFace already logged in."
+  elif [ -n "${HF_TOKEN:-}" ]; then
+    echo "Logging into HuggingFace using HF_TOKEN environment variable..."
+    "$HF_BIN" auth login --token "$HF_TOKEN"
+  elif [ -t 0 ]; then
+    echo "One-time HuggingFace authorization for MuScriptor-large:"
+    echo "  1. Accept CC BY-NC 4.0 license: https://huggingface.co/MuScriptor/muscriptor-large"
+    echo "  2. Create a Read token:         https://huggingface.co/settings/tokens"
+    read -r -p "Run HuggingFace login now? [y/N] " ans
+    if [[ "$ans" =~ ^[Yy]$ ]]; then
+      "$HF_BIN" auth login
+    else
+      echo "Skipped. You can run later:  $HF_BIN auth login"
+    fi
+  else
+    echo "Next (one-time HuggingFace login):  $HF_BIN auth login"
+  fi
+fi

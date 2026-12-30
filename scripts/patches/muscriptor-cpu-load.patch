@@ -1,0 +1,32 @@
+diff --git a/muscriptor/transcription_model.py b/muscriptor/transcription_model.py
+index 1ac031e..975c269 100644
+--- a/muscriptor/transcription_model.py
++++ b/muscriptor/transcription_model.py
+@@ -311,18 +311,24 @@ class TranscriptionModel:
+ 
+         source = _resolve_source(weights_path)
+         weights_path = download_if_necessary(source)
+-        model = _build_model(device, _resolve_config(source, weights_path))
++        # Load on CPU first to avoid doubling VRAM on 8GB GPUs during load_state_dict
++        load_dev = torch.device("cpu") if (dtype != torch.float32 and device.type != "cpu") else device
++        model = _build_model(load_dev, _resolve_config(source, weights_path))
+         model.eval()
+ 
+-        state_dict = load_file(weights_path, device=str(device))
++        state_dict = load_file(weights_path, device="cpu" if load_dev.type == "cpu" else str(device))
+         state_dict = _remap_single_codebook_keys(state_dict)
+         model.load_state_dict(state_dict)
+-        model.to(device)
++        del state_dict
+         if dtype != torch.float32:
+             model.to(dtype)
+             # Conditioners keep fp32 numerics (log-mel of quiet passages
+             # underflows in fp16); LMModel.forward casts their outputs.
+             model.condition_provider.float()
++        model.to(device)
++        for mod in model.modules():
++            if hasattr(mod, "device"):
++                mod.device = device
+ 
+         tokenizer = MT3Tokenizer(
+             instrument_vocabulary="MT3_FULL_PLUS",
