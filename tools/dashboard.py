@@ -70,7 +70,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
-    input, select, textarea {
+    button, input, select, textarea {
       background: var(--card-2);
       border: 1px solid var(--border);
       color: var(--text);
