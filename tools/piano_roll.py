@@ -2249,16 +2249,22 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('pmCopyLogBtn').addEventListener('click', async () => {
       const txt = document.getElementById('pmLog').textContent || '';
       try {
+        const resp = await fetch('/api/copy-clipboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: txt }),
+        });
+        const res = await resp.json();
+        if (resp.ok && res.ok) {
+          showToast('已複製日誌');
+          return;
+        }
+      } catch (_) {}
+      try {
         await navigator.clipboard.writeText(txt);
         showToast('已複製日誌');
       } catch (_) {
-        const range = document.createRange();
-        range.selectNodeContents(document.getElementById('pmLog'));
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-        document.execCommand('copy');
-        showToast('已複製日誌');
+        showToast('複製失敗，請手動反白複製', true);
       }
     });
     document.getElementById('pmSongSel').addEventListener('change', (e) => { pmSlug = e.target.value; pmRefresh(); });
@@ -3392,6 +3398,33 @@ def make_handler(state_path: Path | None, out_xml: Path | None):
             self.send_error(404)
 
         def do_POST(self):
+            if self.path == "/api/copy-clipboard":
+                length = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}") if length > 0 else {}
+                text = str(body.get("text") or "")
+                cmd = None
+                if shutil.which("wl-copy"):
+                    cmd = ["wl-copy"]
+                elif shutil.which("xclip"):
+                    cmd = ["xclip", "-selection", "clipboard"]
+                elif shutil.which("xsel"):
+                    cmd = ["xsel", "--clipboard", "--input"]
+                if not cmd:
+                    self._json(501, {"ok": False, "error": "找不到 wl-copy / xclip / xsel"})
+                    return
+                try:
+                    subprocess.run(
+                        cmd,
+                        input=text.encode("utf-8"),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=True,
+                        timeout=5,
+                    )
+                    self._json(200, {"ok": True})
+                except Exception as exc:
+                    self._json(500, {"ok": False, "error": str(exc)})
+                return
             if self.path == "/api/project/open-folder":
                 length = int(self.headers.get("Content-Length") or "0")
                 body = json.loads(self.rfile.read(length).decode("utf-8") or "{}") if length > 0 else {}

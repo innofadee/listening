@@ -26,7 +26,13 @@ python3 -m venv "$VENV_DIR"
 if [ -w "$ROOT_DIR" ]; then
   "$VENV_DIR/bin/pip" install -e "$ROOT_DIR[all]" mido
 else
-  "$VENV_DIR/bin/pip" install "$ROOT_DIR[all]" mido
+  SRC_DIR="$DATA_DIR/src"
+  echo "Source dir is read-only (Nix store); staging writable copy at: $SRC_DIR"
+  rm -rf "$SRC_DIR"
+  mkdir -p "$SRC_DIR"
+  cp -r "$ROOT_DIR/listening" "$ROOT_DIR/tools" "$ROOT_DIR/pyproject.toml" "$ROOT_DIR/README.md" "$SRC_DIR/"
+  chmod -R u+w "$SRC_DIR"
+  "$VENV_DIR/bin/pip" install "$SRC_DIR[all]" mido
 fi
 
 if [ ! -d "$MUSCRIPTOR_DIR" ]; then
