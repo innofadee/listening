@@ -435,13 +435,13 @@ HTML_PAGE = """<!DOCTYPE html>
       window.open('https://muscriptor.kyutai.org', '_blank', 'noopener');
     });
     document.getElementById('importMidBtn').addEventListener('click', () => {
-      if (!currentSlug()) { alert('請先選擇或建立歌曲專案'); return; }
+      if (!currentSlug) { alert('請先選擇或建立歌曲專案'); return; }
       document.getElementById('importMidIn').click();
     });
     document.getElementById('importMidIn').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      const slug = currentSlug();
+      const slug = currentSlug;
       const buf = await file.arrayBuffer();
       const bytes = new Uint8Array(buf);
       let bin = '';
