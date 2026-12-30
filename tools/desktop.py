@@ -63,10 +63,11 @@ def _start_dashboard_server(port: int) -> tuple[ThreadingHTTPServer | None, str]
 def _start_pianoroll_server(state_path: Path, out_xml: Path, port: int) -> tuple[ThreadingHTTPServer | None, str]:
     from piano_roll import make_handler
 
-    url = f"http://127.0.0.1:{port}/"
-    if _port_in_use("127.0.0.1", port):
-        return None, url
+    if port and _port_in_use("127.0.0.1", port):
+        return None, f"http://127.0.0.1:{port}/"
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state_path, out_xml))
+    actual_port = server.server_address[1]
+    url = f"http://127.0.0.1:{actual_port}/"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     _wait_for_port(url)
@@ -92,6 +93,7 @@ def _pick_default_state() -> tuple[Path | None, Path | None]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Listening Native Desktop GUI (pywebview)")
+    parser.add_argument("input", nargs="?", type=Path, help="Optional .musicxml / .mxl / .mid / .json file to open")
     parser.add_argument("--mode", choices=["roll", "dashboard"], default="roll")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--state", type=Path, help="Piano Roll state JSON (for --mode roll)")
@@ -113,7 +115,22 @@ def main() -> int:
         )
         return 1
 
-    if args.mode == "roll":
+    if args.input is not None:
+        input_p = args.input.resolve()
+        if not input_p.exists():
+            print(f"找不到檔案：{input_p}", file=sys.stderr)
+            return 1
+        from piano_roll import prepare_state_for_input
+        try:
+            state_p, out_xml = prepare_state_for_input(input_p, args.state, args.output)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        port = args.port if args.port else (0 if _port_in_use("127.0.0.1", 8767) else 8767)
+        server, url = _start_pianoroll_server(state_p, out_xml, port)
+        title = args.title or f"Listening Piano Roll — {input_p.name}"
+        size = (1400, 900)
+    elif args.mode == "roll":
         state_p = args.state.resolve() if args.state else None
         out_xml = args.output.resolve() if args.output else None
         if state_p is None or not state_p.exists():

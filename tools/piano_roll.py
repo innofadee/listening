@@ -22,6 +22,8 @@ import subprocess
 import sys
 import urllib.parse
 import webbrowser
+import xml.etree.ElementTree as ET
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -2623,6 +2625,293 @@ def build_initial_state(mid_path: Path, lyrics_path: Path | None, key_fifths: in
     }
 
 
+def _wire_companion_audio(init_data: dict, base_dir: Path) -> None:
+    """Attach sibling source.wav / demucs stems if present in base_dir."""
+    source_wav = base_dir / "source.wav"
+    if not source_wav.exists():
+        return
+
+    def _rel(p: Path) -> str:
+        try:
+            return str(p.resolve().relative_to(ROOT_DIR.resolve()))
+        except ValueError:
+            return str(p.resolve())
+
+    voc = base_dir / "demucs" / "htdemucs_ft" / "source" / "vocals.wav"
+    inst = base_dir / "demucs" / "htdemucs_ft" / "source" / "no_vocals.wav"
+    init_data["audio"] = {
+        "mix": _rel(source_wav),
+        "vocals": _rel(voc if voc.exists() else source_wav),
+        "accompaniment": _rel(inst if inst.exists() else source_wav),
+    }
+
+
+def _load_musicxml_root(xml_path: Path) -> ET.Element:
+    """Load MusicXML root element from `.musicxml`, `.xml`, or compressed `.mxl`."""
+    if xml_path.suffix.lower() == ".mxl":
+        with zipfile.ZipFile(xml_path, "r") as zf:
+            target_name: str | None = None
+            if "META-INF/container.xml" in zf.namelist():
+                container = ET.fromstring(zf.read("META-INF/container.xml"))
+                rf = container.find(".//{*}rootfile")
+                if rf is None:
+                    rf = container.find(".//rootfile")
+                if rf is not None and rf.get("full-path"):
+                    target_name = rf.get("full-path")
+            if not target_name or target_name not in zf.namelist():
+                cands = [
+                    n for n in zf.namelist()
+                    if not n.startswith("META-INF/") and n.lower().endswith((".musicxml", ".xml"))
+                ]
+                if not cands:
+                    raise ValueError(f"MXL archive contains no MusicXML score: {xml_path}")
+                target_name = cands[0]
+            return ET.fromstring(zf.read(target_name))
+    return ET.parse(xml_path).getroot()
+
+
+_STEP_TO_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_KIND_TO_SUFFIX = {
+    "major": "",
+    "minor": "m",
+    "dominant": "7",
+    "major-seventh": "maj7",
+    "minor-seventh": "m7",
+    "diminished": "dim",
+    "augmented": "aug",
+    "suspended-fourth": "sus4",
+    "suspended-second": "sus2",
+}
+
+
+def build_state_from_musicxml(xml_path: Path) -> dict:
+    """Parse a `.musicxml` / `.xml` / `.mxl` file into a Piano Roll state dict."""
+    root = _load_musicxml_root(xml_path)
+
+    title = (
+        (root.findtext("./work/work-title") or "").strip()
+        or (root.findtext("./movement-title") or "").strip()
+        or xml_path.stem
+    )
+
+    bpm = 120.0
+    for snd in root.findall(".//sound"):
+        t = snd.get("tempo")
+        if t:
+            try:
+                bpm = float(t)
+                break
+            except ValueError:
+                pass
+    else:
+        pm = root.findtext(".//metronome/per-minute")
+        if pm:
+            try:
+                bpm = float(pm)
+            except ValueError:
+                pass
+
+    key_fifths = 0
+    kf_text = root.findtext(".//attributes/key/fifths")
+    if kf_text is not None:
+        try:
+            key_fifths = int(kf_text)
+        except ValueError:
+            pass
+
+    part_names: dict[str, str] = {}
+    for sp in root.findall("./part-list/score-part"):
+        pid = sp.get("id") or ""
+        pname = (sp.findtext("part-name") or "").strip().lower()
+        if pid:
+            part_names[pid] = pname
+
+    all_notes: list[dict] = []
+    chords_raw: list[dict] = []
+    total_beats = 0.0
+    nid = 1
+
+    parts = root.findall("./part")
+    for p_idx, part in enumerate(parts):
+        pid = part.get("id") or ""
+        pname = part_names.get(pid, "")
+        if p_idx == 0:
+            layer = "voice"
+        elif "bass" in pname:
+            layer = "bass"
+        elif "guitar" in pname:
+            layer = "guitar"
+        else:
+            layer = "other"
+
+        divisions = 1
+        beats_per_bar = 4.0
+        meas_start_beat = 0.0
+        active_ties: dict[tuple[str, int], dict] = {}
+
+        for meas in part.findall("measure"):
+            attrs = meas.find("attributes")
+            if attrs is not None:
+                div_el = attrs.find("divisions")
+                if div_el is not None and div_el.text:
+                    divisions = max(1, int(float(div_el.text)))
+                time_el = attrs.find("time")
+                if time_el is not None:
+                    b_txt = time_el.findtext("beats")
+                    bt_txt = time_el.findtext("beat-type")
+                    if b_txt and bt_txt:
+                        try:
+                            beats_per_bar = float(b_txt) * (4.0 / float(bt_txt))
+                        except ValueError:
+                            pass
+
+            cur_beat = 0.0
+            max_cur_beat = 0.0
+            for el in meas:
+                if el.tag == "backup":
+                    cur_beat = max(0.0, cur_beat - float(el.findtext("duration") or "0") / divisions)
+                    continue
+                if el.tag == "forward":
+                    cur_beat += float(el.findtext("duration") or "0") / divisions
+                    max_cur_beat = max(max_cur_beat, cur_beat)
+                    continue
+                if el.tag == "harmony" and p_idx == 0:
+                    rstep = (el.findtext("root/root-step") or "").strip().upper()
+                    if rstep in _STEP_TO_PC:
+                        ralter = int(round(float(el.findtext("root/root-alter") or "0")))
+                        rpc = (_STEP_TO_PC[rstep] + ralter) % 12
+                        kind = (el.findtext("kind") or "major").strip().lower()
+                        off = float(el.findtext("offset") or "0") / divisions
+                        qual = "minor" if "minor" in kind else ("major" if kind == "major" else kind)
+                        suffix = _KIND_TO_SUFFIX.get(kind, "m" if "minor" in kind else "")
+                        chords_raw.append({
+                            "startBeat": round(meas_start_beat + cur_beat + off, 3),
+                            "rootPc": rpc,
+                            "quality": qual,
+                            "label": PC_NAMES[rpc] + suffix,
+                        })
+                    continue
+                if el.tag != "note":
+                    continue
+
+                dur = float(el.findtext("duration") or "0") / divisions
+                is_chord = el.find("chord") is not None
+                voice_id = (el.findtext("voice") or "1").strip()
+                ties = {t.get("type") for t in el.findall("tie")}
+                pel = el.find("pitch")
+
+                if pel is not None and dur > 0:
+                    step = (pel.findtext("step") or "C").strip().upper()
+                    alter = int(round(float(pel.findtext("alter") or "0")))
+                    octave = int(pel.findtext("octave") or "4")
+                    midi = (octave + 1) * 12 + _STEP_TO_PC.get(step, 0) + alter
+                    st = meas_start_beat + cur_beat
+                    en = st + dur
+                    lyric = (el.findtext("lyric/text") or "").strip()
+
+                    tie_key = (voice_id, midi)
+                    if "stop" in ties and tie_key in active_ties:
+                        prev = active_ties[tie_key]
+                        prev["endBeat"] = round(max(prev["endBeat"], en), 3)
+                        if lyric and not prev["lyric"]:
+                            prev["lyric"] = lyric
+                        if "start" not in ties:
+                            del active_ties[tie_key]
+                    else:
+                        item = {
+                            "id": nid,
+                            "layer": layer,
+                            "midi": midi,
+                            "startBeat": round(st, 3),
+                            "endBeat": round(en, 3),
+                            "isLead": (p_idx == 0 and not is_chord),
+                            "lyric": lyric,
+                        }
+                        all_notes.append(item)
+                        nid += 1
+                        if "start" in ties:
+                            active_ties[tie_key] = item
+
+                if not is_chord:
+                    cur_beat += dur
+                    max_cur_beat = max(max_cur_beat, cur_beat)
+
+            meas_len = max_cur_beat if max_cur_beat > 0 else beats_per_bar
+            meas_start_beat += meas_len
+            total_beats = max(total_beats, meas_start_beat)
+
+    all_notes.sort(key=lambda x: (x["startBeat"], -x["midi"]))
+    for i, item in enumerate(all_notes, start=1):
+        item["id"] = i
+
+    chords_raw.sort(key=lambda c: c["startBeat"])
+    chords_out: list[dict] = []
+    for idx, ch in enumerate(chords_raw):
+        end_b = chords_raw[idx + 1]["startBeat"] if idx + 1 < len(chords_raw) else max(total_beats, ch["startBeat"] + 2.0)
+        chords_out.append({
+            "startBeat": ch["startBeat"],
+            "endBeat": round(max(ch["startBeat"] + 0.25, end_b), 3),
+            "rootPc": ch["rootPc"],
+            "quality": ch["quality"],
+            "label": ch["label"],
+        })
+
+    state = {
+        "title": title,
+        "bpm": round(bpm, 2),
+        "keyFifths": key_fifths,
+        "totalBeats": round(max(total_beats, 4.0), 2),
+        "audio": {},
+        "chords": chords_out,
+        "notes": all_notes,
+    }
+    _wire_companion_audio(state, xml_path.parent)
+    return state
+
+
+def prepare_state_for_input(
+    input_path: Path,
+    state_path: Path | None = None,
+    output_path: Path | None = None,
+    *,
+    key_fifths: int = -1,
+    rebuild: bool = False,
+) -> tuple[Path, Path]:
+    """Resolve/build Piano Roll state JSON and MusicXML output path for a given input file."""
+    inp = input_path.resolve()
+    suf = inp.suffix.lower()
+    if suf == ".json":
+        st = state_path.resolve() if state_path else inp
+        if output_path:
+            ox = output_path.resolve()
+        elif inp.name.endswith("-pianoroll.json"):
+            ox = inp.with_name(inp.name.replace("-pianoroll.json", "-FINAL.musicxml"))
+        else:
+            ox = inp.with_suffix(".musicxml")
+        return st, ox
+
+    if suf in {".musicxml", ".xml", ".mxl"}:
+        st = state_path.resolve() if state_path else inp.with_name(f"{inp.stem}-pianoroll.json")
+        ox = output_path.resolve() if output_path else (inp if suf in {".musicxml", ".xml"} else inp.with_suffix(".musicxml"))
+        if rebuild or not st.exists() or inp.stat().st_mtime > st.stat().st_mtime:
+            data = build_state_from_musicxml(inp)
+            st.parent.mkdir(parents=True, exist_ok=True)
+            st.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return st, ox
+
+    if suf in {".mid", ".midi"}:
+        st = state_path.resolve() if state_path else inp.with_name(f"{inp.stem}-pianoroll.json")
+        ox = output_path.resolve() if output_path else inp.with_name(f"{inp.stem}-pianoroll.musicxml")
+        if rebuild or not st.exists() or inp.stat().st_mtime > st.stat().st_mtime:
+            data = build_initial_state(inp, None, key_fifths=key_fifths)
+            _wire_companion_audio(data, inp.parent)
+            st.parent.mkdir(parents=True, exist_ok=True)
+            st.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return st, ox
+
+    raise ValueError(f"不支援的檔案格式：{inp.suffix}（支援 .musicxml / .mxl / .xml / .mid / .midi / .json）")
+
+
 def export_musicxml_and_pdf(data: dict, out_xml: Path) -> tuple[Path, Path | None]:
     bpm = float(data.get("bpm") or 124.0)
     spb = 60.0 / bpm
@@ -3264,7 +3553,7 @@ def make_handler(state_path: Path, out_xml: Path):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Interactive Piano Roll lead vocal & lyric aligner")
-    parser.add_argument("input", nargs="?", type=Path, help="Optional .mid file to open directly")
+    parser.add_argument("input", nargs="?", type=Path, help="Optional .musicxml / .mxl / .mid / .json file to open directly")
     parser.add_argument("--midi", type=Path, default=None)
     parser.add_argument("--lyrics", type=Path, default=ROOT_DIR / "lyrics" / "OnTheFrontline.md")
     parser.add_argument("--state", type=Path, default=None)
@@ -3275,34 +3564,22 @@ def main() -> int:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
-    # Support opening a .mid file directly (e.g. from Yazi) without overwriting song state
-    direct_mid = args.input if (args.input and args.input.suffix.lower() in {".mid", ".midi"}) else None
-    midi_path = direct_mid or args.midi or (ROOT_DIR / "_work" / "On-The-Frontline.mid")
-    if direct_mid and args.state is None:
-        args.state = direct_mid.with_name(f"{direct_mid.stem}-pianoroll.json")
-        args.output = args.output or direct_mid.with_name(f"{direct_mid.stem}-pianoroll.musicxml")
+    if args.input is not None:
+        args.state, args.output = prepare_state_for_input(
+            args.input,
+            args.state,
+            args.output,
+            key_fifths=args.key_fifths,
+            rebuild=args.rebuild,
+        )
     else:
+        midi_path = args.midi or (ROOT_DIR / "_work" / "On-The-Frontline.mid")
         args.state = args.state or (ROOT_DIR / "output" / "On-The-Frontline-pianoroll.json")
         args.output = args.output or (ROOT_DIR / "output" / "On-The-Frontline-pianoroll.musicxml")
-
-    if args.rebuild or not args.state.exists():
-        args.state.parent.mkdir(parents=True, exist_ok=True)
-        init_data = build_initial_state(midi_path, args.lyrics if not direct_mid else None, key_fifths=args.key_fifths)
-        # If opening a MIDI inside a song folder containing source.wav, wire its audio automatically
-        if direct_mid and (direct_mid.parent / "source.wav").exists():
-            def _rel(p: Path) -> str:
-                try:
-                    return str(p.resolve().relative_to(ROOT_DIR.resolve()))
-                except ValueError:
-                    return str(p.resolve())
-            voc = direct_mid.parent / "demucs" / "htdemucs_ft" / "source" / "vocals.wav"
-            inst = direct_mid.parent / "demucs" / "htdemucs_ft" / "source" / "no_vocals.wav"
-            init_data["audio"] = {
-                "mix": _rel(direct_mid.parent / "source.wav"),
-                "vocals": _rel(voc if voc.exists() else direct_mid.parent / "source.wav"),
-                "accompaniment": _rel(inst if inst.exists() else direct_mid.parent / "source.wav"),
-            }
-        args.state.write_text(json.dumps(init_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        if args.rebuild or not args.state.exists():
+            args.state.parent.mkdir(parents=True, exist_ok=True)
+            init_data = build_initial_state(midi_path, args.lyrics, key_fifths=args.key_fifths)
+            args.state.write_text(json.dumps(init_data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     url = f"http://127.0.0.1:{args.port}/"
     try:
