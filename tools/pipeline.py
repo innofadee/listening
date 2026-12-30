@@ -75,9 +75,15 @@ def run_cmd(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
-def run_in_nix(cmd: list[str]) -> None:
+def run_in_nix(cmd: list[str], *, needs_ml_libs: bool = False) -> None:
+    import os
     import shutil
-    if shutil.which(cmd[0]) or not (ROOT_DIR / "flake.nix").exists():
+    in_dev_shell = bool(os.environ.get("IN_NIX_SHELL"))
+    can_enter_nix = (ROOT_DIR / "flake.nix").exists() and bool(shutil.which("nix"))
+    if (not needs_ml_libs or in_dev_shell) and (shutil.which(cmd[0]) or not can_enter_nix):
+        run_cmd(cmd)
+        return
+    if not can_enter_nix:
         run_cmd(cmd)
         return
     full = ["nix", "develop", flake_ref(ROOT_DIR), "--no-write-lock-file", "-c", *cmd]
@@ -119,7 +125,7 @@ def step_separate(p: dict[str, Path]) -> None:
     run_in_nix([
         PYTHON, "-m", "demucs", "-n", "htdemucs_ft", "--two-stems", "vocals",
         "-o", str(out_dir), str(p["source_wav"]),
-    ])
+    ], needs_ml_libs=True)
     print(f"✓ Separated stems in {out_dir}")
 
 
@@ -203,7 +209,7 @@ out_p.parent.mkdir(parents=True, exist_ok=True)
 out_p.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 print(f"✓ Fast grid ready: BPM={{bpm}}, offset={{offset_sec}}s, key_fifths={{key_fifths}}, bars={{n_bars}}, chords={{len(chords)}}")
 """
-    run_in_nix([PYTHON, "-c", script])
+    run_in_nix([PYTHON, "-c", script], needs_ml_libs=True)
 
 
 def step_muscriptor(p: dict[str, Path]) -> None:
@@ -216,7 +222,7 @@ def step_muscriptor(p: dict[str, Path]) -> None:
         musc, "transcribe", str(p["source_wav"]),
         "--model", "large", "--dtype", "bfloat16",
         "--output", str(p["midi"]),
-    ])
+    ], needs_ml_libs=True)
     print(f"✓ Saved MIDI skeleton (large/bfloat16): {p['midi']}")
 
 
@@ -231,7 +237,7 @@ def step_voice(p: dict[str, Path]) -> None:
         "--instruments", "voice",
         "--model", "large", "--dtype", "bfloat16",
         "--output", str(p["voice_midi"]),
-    ])
+    ], needs_ml_libs=True)
     print(f"✓ Saved voice-only MIDI (large/bfloat16): {p['voice_midi']}")
     # Merge voice track into pianoroll.json if it exists
     if p["pianoroll_json"].exists():
