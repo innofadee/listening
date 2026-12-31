@@ -263,7 +263,7 @@ HTML_PAGE = """<!DOCTYPE html>
       </div>
     </div>
     <div class="mix-row"><span>原曲/音訊</span><input id="mixVolAudio" type="range" min="0" max="1" step="0.01" value="0.12" /></div>
-    <div class="mix-row"><span style="color:#89dceb;">MuScriptor</span><input id="mixVolVoice" type="range" min="0" max="2" step="0.1" value="1" /></div>
+    <div class="mix-row"><span style="color:#89dceb;">人聲</span><input id="mixVolVoice" type="range" min="0" max="2" step="0.1" value="1" /></div>
     <div class="mix-row"><span style="color:#fbbf24;">✨ 建議</span><input id="mixVolSug" type="range" min="0" max="2" step="0.1" value="1" /></div>
     <div class="mix-row"><span style="color:#f472b6;">結他</span><input id="mixVolGuitar" type="range" min="0" max="2" step="0.1" value="1" /></div>
     <div class="mix-row"><span style="color:#fb923c;">Bass</span><input id="mixVolBass" type="range" min="0" max="2" step="0.1" value="1" /></div>
@@ -351,16 +351,19 @@ HTML_PAGE = """<!DOCTYPE html>
           <input id="pmTrimStartIn" placeholder="起點 00:00" style="width:92px;" title="例如 00:30 或 30（留空從頭）" />
           <span>–</span>
           <input id="pmTrimEndIn" placeholder="終點 03:30" style="width:92px;" title="例如 03:30 或 210（留空到結尾）" />
+          <button id="pmTrimPlayBtn" title="試聽裁剪範圍內的音訊">▶ 試聽</button>
           <button id="pmTrimBtn" title="自動備份原曲至 source.full.wav 後裁剪 source.wav">裁剪</button>
           <button id="pmTrimRestoreBtn" title="從 source.full.wav 還原完整音訊">還原原曲</button>
         </div>
+        <canvas id="pmTrimWave" height="38" style="width:100%;height:38px;margin-top:6px;border-radius:6px;background:#181825;display:block;cursor:pointer;" title="點擊波形可快速跳轉試聽"></canvas>
       </div>
       <div style="background:#11111b;border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
-        <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px;">2. 推薦順序：MuScriptor 吃原曲 →（選用）分離人聲提升波形與 F0/GAME → 重建 Piano Roll</div>
+        <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px;">2. 推薦順序：MuScriptor 吃原曲 →（選用）分離人聲提升波形 → 🎤 人聲強化（吃 vocals.wav）</div>
         <div class="row">
           <button id="pmAutoAllBtn" style="background:var(--blue);border-color:var(--blue);color:#11111b;">⚡ 一鍵補齊</button>
           <button id="pmMuscBtn">MuScriptor + 分析</button>
-          <button id="pmVoiceBtn" title="使用 MuScriptor-large --instruments voice 專攻主唱（約 3–4 分鐘，100% Recall 實測）">🎤 人聲強化</button>
+          <button id="pmVoiceBtn" title="使用 MuScriptor-large --instruments voice（自動優先吃 vocals.wav，絕對秒數投影 + 0.25 拍對齊）">🎤 人聲強化</button>
+          <button id="pmRestoreVoiceBtn" title="從 .voice.bak / .pre-vocals.bak 還原強化前的人聲版本">↩ 還原人聲</button>
           <button id="pmSepBtn">分離人聲 / 伴奏</button>
           <button id="pmFastBtn">快速網格</button>
           <button id="pmCancelBtn" class="danger" style="margin-left:auto;display:none;">✕ 取消執行</button>
@@ -455,8 +458,13 @@ HTML_PAGE = """<!DOCTYPE html>
     <span id="status"></span>
   </div>
 
+  <div style="display:flex;background:#181825;border-bottom:1px solid var(--border);flex-shrink:0;">
+    <div style="width:58px;flex:0 0 58px;background:#11111b;color:var(--amber);font-size:0.68rem;display:flex;align-items:center;justify-content:center;border-right:1px solid var(--border);">和弦</div>
+    <canvas id="chordCanvas" height="24" style="flex:1;height:24px;display:block;cursor:pointer;" title="點擊新增／修改／刪除和弦"></canvas>
+  </div>
+
   <div style="display:flex;background:#101218;border-bottom:1px solid var(--border);flex-shrink:0;">
-    <div id="waveLabel" style="width:58px;flex:0 0 58px;background:#16181f;color:var(--muted);font-size:0.68rem;display:flex;align-items:center;justify-content:center;border-right:1px solid var(--border);">波形</div>
+    <div id="waveLabel" style="width:58px;flex:0 0 58px;background:#181825;color:var(--muted);font-size:0.68rem;display:flex;align-items:center;justify-content:center;border-right:1px solid var(--border);">波形</div>
     <canvas id="waveCanvas" height="52" style="flex:1;height:52px;display:block;cursor:pointer;"></canvas>
   </div>
 
@@ -468,7 +476,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
   <div class="selected-bar" style="border-top:1px solid var(--border);border-bottom:none;justify-content:space-between;">
     <div class="row">
-      <button class="layer-btn voice active" data-layer="voice">MuScriptor</button>
+      <button class="layer-btn voice active" data-layer="voice">人聲</button>
       <button class="layer-btn suggested active" data-layer="suggested">✨ 建議</button>
       <button class="layer-btn guitar active" data-layer="guitar">結他</button>
       <button class="layer-btn bass active" data-layer="bass">Bass</button>
@@ -478,16 +486,17 @@ HTML_PAGE = """<!DOCTYPE html>
       <button id="scaleOnlyBtn" class="active" title="只顯示目前調性的音列（隱藏調外半音列）">🎼 調內音</button>
       <button id="selectAllLayersBtn" title="開啟後，框選會包含所有目前顯示中的樂器圖層（結他/Bass/鋼琴弦樂）">⬚ 框選全層</button>
       <button id="linkTailBtn" class="active" title="調整音符右緣時，自動連動相鄰下一顆音的起點（防重疊）">🧲 連動尾音</button>
-      <button id="midiBackBtn" title="將所有 MuScriptor 伴奏／MIDI 圖層與和弦整體往前移 0.25 拍">M◀−¼</button>
-      <button id="midiFwdBtn" title="將所有 MuScriptor 伴奏／MIDI 圖層與和弦整體往後移 0.25 拍">M+¼▶</button>
+      <button id="voiceBackBtn" title="只將人聲 (Vocal) 圖層整體往前移 0.25 拍">V◀−¼</button>
+      <button id="voiceFwdBtn" title="只將人聲 (Vocal) 圖層整體往後移 0.25 拍">V+¼▶</button>
+      <button id="midiBackBtn" title="將所有伴奏／MIDI 圖層與和弦整體往前移 0.25 拍">M◀−¼</button>
+      <button id="midiFwdBtn" title="將所有伴奏／MIDI 圖層與和弦整體往後移 0.25 拍">M+¼▶</button>
       <button id="waveBackBeatBtn" title="波形／音訊第一拍往前移 1 拍">W◀−1拍</button>
       <button id="waveBackFineBtn" title="波形／音訊偏移微調 −0.02s">−.02</button>
       <button id="waveFwdFineBtn" title="波形／音訊偏移微調 +0.02s">+.02</button>
       <button id="waveFwdBeatBtn" title="波形／音訊第一拍往後移 1 拍">W+1拍▶</button>
       <label style="font-size:0.74rem;color:var(--muted);" title="雙擊新增音符時的目標圖層">新增層
         <select id="editLayerSel" style="padding:2px 4px;font-size:0.74rem;">
-          <option value="game" selected>GAME</option>
-          <option value="voice">MuScriptor</option>
+          <option value="voice" selected>人聲</option>
           <option value="suggested">✨ 建議</option>
         </select>
       </label>
@@ -582,6 +591,8 @@ HTML_PAGE = """<!DOCTYPE html>
     const keysCanvas = document.getElementById('keysCanvas');
     const hscroll = document.getElementById('hscroll');
     const hspacer = document.getElementById('hspacer');
+    const chordCanvas = document.getElementById('chordCanvas');
+    const cCtx = chordCanvas.getContext('2d');
     const waveCanvas = document.getElementById('waveCanvas');
     const wCtx = waveCanvas.getContext('2d');
     let peaksData = { peaks: [], peaksPerSec: 60, duration: 0 };
@@ -596,8 +607,93 @@ HTML_PAGE = """<!DOCTYPE html>
       }
     }
 
+    function drawChords() {
+      if (!data || !chordCanvas) return;
+      const vw = Math.max(300, Math.round(chordCanvas.clientWidth || viewport.clientWidth));
+      const vh = 24;
+      const dpr = window.devicePixelRatio || 1;
+      if (chordCanvas.width !== vw * dpr || chordCanvas.height !== vh * dpr) {
+        chordCanvas.width = vw * dpr;
+        chordCanvas.height = vh * dpr;
+      }
+      cCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cCtx.fillStyle = '#181825';
+      cCtx.fillRect(0, 0, vw, vh);
+
+      const rightBeat = xToBeat(vw);
+      for (let b = Math.max(0, Math.floor(viewLeftBeat)); b <= Math.ceil(rightBeat); b++) {
+        if (b % 4 === 0) {
+          const x = beatToX(b);
+          cCtx.strokeStyle = 'rgba(137,180,250,0.28)';
+          cCtx.lineWidth = 1;
+          cCtx.beginPath();
+          cCtx.moveTo(x, 0);
+          cCtx.lineTo(x, vh);
+          cCtx.stroke();
+        }
+      }
+      (data.chords || []).forEach(ch => {
+        if (ch.startBeat > rightBeat || ch.endBeat < viewLeftBeat) return;
+        const x = beatToX(ch.startBeat);
+        cCtx.fillStyle = '#f9e2af';
+        cCtx.font = 'bold 12px system-ui, sans-serif';
+        cCtx.fillText(ch.label, x + 4, 16);
+      });
+      const px = beatToX(curBeat);
+      if (px >= -2 && px <= vw + 2) {
+        cCtx.strokeStyle = '#a6e3a1';
+        cCtx.lineWidth = 2;
+        cCtx.beginPath();
+        cCtx.moveTo(px, 0);
+        cCtx.lineTo(px, vh);
+        cCtx.stroke();
+      }
+    }
+
+    chordCanvas.addEventListener('click', async (e) => {
+      if (!data) return;
+      const rect = chordCanvas.getBoundingClientRect();
+      const clickBeat = Math.max(0, xToBeat(e.clientX - rect.left));
+      const chords = data.chords || [];
+      const existingIdx = chords.findIndex(ch => clickBeat >= ch.startBeat && clickBeat < ch.endBeat);
+      const curLbl = existingIdx >= 0 ? chords[existingIdx].label : '';
+      const input = await showPromptDialog(
+        existingIdx >= 0
+          ? `修改和弦（留空則刪除「${curLbl}」）:`
+          : `在第 ${(Math.floor(clickBeat / 4) + 1)} 小節新增和弦（例如 F、Dm、Bb、C7）:`,
+        curLbl,
+        'F / Dm / Bb / C7'
+      );
+      if (input === null) return;
+      const trimmed = input.trim();
+      pushUndo();
+      if (!trimmed) {
+        if (existingIdx >= 0) {
+          chords.splice(existingIdx, 1);
+          showToast(`已刪除和弦 ${curLbl}`);
+        }
+      } else {
+        const parsed = parseChordInput(trimmed);
+        if (!parsed) {
+          showToast('無法辨識和弦名稱（範例：F、Dm、Bb、C7）', true);
+          return;
+        }
+        if (existingIdx >= 0) {
+          Object.assign(chords[existingIdx], parsed);
+          showToast(`已更新和弦為 ${parsed.label}`);
+        } else {
+          const b0 = Math.floor(clickBeat / 2) * 2;
+          chords.push({ startBeat: b0, endBeat: b0 + 2, ...parsed });
+          chords.sort((a, b) => a.startBeat - b.startBeat);
+          showToast(`已新增和弦 ${parsed.label}`);
+        }
+      }
+      drawAll();
+    });
+
     function drawWave() {
       if (!data) return;
+      drawChords();
       const vw = Math.max(300, Math.round(waveCanvas.clientWidth || viewport.clientWidth));
       const vh = 52;
       const dpr = window.devicePixelRatio || 1;
@@ -1080,10 +1176,10 @@ HTML_PAGE = """<!DOCTYPE html>
         rCtx.strokeRect(bx, by, bw, bh);
       }
 
-      // 5. Ruler & Chord strip on top
-      rCtx.fillStyle = '#181c26';
+      // 5. Ruler on top (chords are now in dedicated strip above the waveform)
+      rCtx.fillStyle = '#181825';
       rCtx.fillRect(0, 0, vw, RULER_H);
-      rCtx.strokeStyle = 'rgba(255,255,255,0.14)';
+      rCtx.strokeStyle = 'rgba(205,214,244,0.14)';
       rCtx.beginPath();
       rCtx.moveTo(0, RULER_H);
       rCtx.lineTo(vw, RULER_H);
@@ -1092,18 +1188,11 @@ HTML_PAGE = """<!DOCTYPE html>
       for (let b = Math.floor(b0); b <= Math.ceil(rightBeat); b++) {
         if (b % 4 === 0) {
           const x = beatToX(b);
-          rCtx.fillStyle = '#bfdbfe';
+          rCtx.fillStyle = '#89b4fa';
           rCtx.font = 'bold 11px system-ui, sans-serif';
-          rCtx.fillText(`M${String(Math.floor(b / 4) + 1).padStart(2, '0')}`, x + 4, 15);
+          rCtx.fillText(`M${String(Math.floor(b / 4) + 1).padStart(2, '0')}`, x + 4, 24);
         }
       }
-      (data.chords || []).forEach(ch => {
-        if (ch.startBeat > rightBeat || ch.endBeat < viewLeftBeat) return;
-        const x = beatToX(ch.startBeat);
-        rCtx.fillStyle = '#fde68a';
-        rCtx.font = 'bold 12px system-ui, sans-serif';
-        rCtx.fillText(ch.label, x + 4, 32);
-      });
 
       if (loopOn && loopEndBeat > loopStartBeat) {
         const lx0 = beatToX(loopStartBeat);
@@ -1496,6 +1585,22 @@ HTML_PAGE = """<!DOCTYPE html>
       drawAll();
       showToast(`GAME 圖層已移動 ${deltaBeats > 0 ? '+' : ''}${deltaBeats} 拍（${count} 音）`);
     }
+    function shiftVoiceLayer(deltaBeats) {
+      if (!data) return;
+      pushUndo();
+      let count = 0;
+      data.notes.forEach(n => {
+        if (n.layer === 'voice') {
+          n.startBeat = Number(Math.max(0, n.startBeat + deltaBeats).toFixed(3));
+          n.endBeat = Number(Math.max(n.startBeat + 0.05, n.endBeat + deltaBeats).toFixed(3));
+          count++;
+        }
+      });
+      drawAll();
+      showToast(`人聲 (Vocal) 已移動 ${deltaBeats > 0 ? '+' : ''}${deltaBeats} 拍（${count} 音）`);
+    }
+    document.getElementById('voiceBackBtn').addEventListener('click', () => shiftVoiceLayer(-0.25));
+    document.getElementById('voiceFwdBtn').addEventListener('click', () => shiftVoiceLayer(0.25));
     function shiftBackingLayers(deltaBeats) {
       if (!data) return;
       pushUndo();
@@ -2240,19 +2345,130 @@ HTML_PAGE = """<!DOCTYPE html>
         logEl.textContent = job.log;
         logEl.scrollTop = logEl.scrollHeight;
       }
-      ['pmFetchBtn', 'pmAutoAllBtn', 'pmMuscBtn', 'pmVoiceBtn', 'pmFastBtn', 'pmSepBtn'].forEach(id => {
+      ['pmFetchBtn', 'pmAutoAllBtn', 'pmMuscBtn', 'pmVoiceBtn', 'pmRestoreVoiceBtn', 'pmFastBtn', 'pmSepBtn'].forEach(id => {
         document.getElementById(id).disabled = !!job.running;
       });
       if (job.running && !pmTimer) pmTimer = setInterval(pmRefresh, 1200);
       else if (!job.running && pmTimer) { clearInterval(pmTimer); pmTimer = null; }
     }
 
+    let pmGpuTimer = null;
+    let pmTrimStopTimer = null;
+
+    function parseTimeSec(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return null;
+      if (s.includes(':')) {
+        const parts = s.split(':').map(Number);
+        if (parts.some(isNaN)) return null;
+        if (parts.length === 2) return Math.max(0, parts[0] * 60 + parts[1]);
+        if (parts.length === 3) return Math.max(0, parts[0] * 3600 + parts[1] * 60 + parts[2]);
+      }
+      const v = Number(s);
+      return isNaN(v) ? null : Math.max(0, v);
+    }
+
+    function drawTrimWave() {
+      const cv = document.getElementById('pmTrimWave');
+      if (!cv) return;
+      const vw = Math.max(200, Math.round(cv.clientWidth || 580));
+      const vh = 38;
+      const dpr = window.devicePixelRatio || 1;
+      if (cv.width !== vw * dpr || cv.height !== vh * dpr) {
+        cv.width = vw * dpr;
+        cv.height = vh * dpr;
+      }
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#181825';
+      ctx.fillRect(0, 0, vw, vh);
+
+      const peaks = peaksData.peaks || [];
+      const pps = peaksData.peaksPerSec || 60;
+      const dur = peaks.length ? peaks.length / pps : ((data?.totalBeats || 64) * 60 / (data?.bpm || 120));
+      const sSec = parseTimeSec(document.getElementById('pmTrimStartIn').value) ?? 0;
+      const eSec = parseTimeSec(document.getElementById('pmTrimEndIn').value) ?? dur;
+      const x0 = Math.max(0, Math.min(vw, (sSec / Math.max(0.1, dur)) * vw));
+      const x1 = Math.max(x0, Math.min(vw, (eSec / Math.max(0.1, dur)) * vw));
+
+      ctx.fillStyle = 'rgba(137, 180, 250, 0.18)';
+      ctx.fillRect(x0, 0, x1 - x0, vh);
+
+      if (peaks.length) {
+        const step = Math.max(1, Math.floor(peaks.length / vw));
+        ctx.fillStyle = '#89dceb';
+        for (let x = 0; x < vw; x++) {
+          const idx = Math.min(peaks.length - 1, Math.floor((x / vw) * peaks.length));
+          let maxV = 0;
+          for (let k = idx; k < Math.min(peaks.length, idx + step); k++) {
+            if (peaks[k] > maxV) maxV = peaks[k];
+          }
+          const h = Math.max(1, maxV * (vh * 0.84));
+          ctx.fillStyle = (x >= x0 && x <= x1) ? '#a6e3a1' : '#585b70';
+          ctx.fillRect(x, (vh - h) / 2, 1, h);
+        }
+      }
+      ctx.strokeStyle = '#f9e2af';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0); ctx.lineTo(x0, vh);
+      ctx.moveTo(x1, 0); ctx.lineTo(x1, vh);
+      ctx.stroke();
+    }
+
+    document.getElementById('pmTrimStartIn').addEventListener('input', drawTrimWave);
+    document.getElementById('pmTrimEndIn').addEventListener('input', drawTrimWave);
+    document.getElementById('pmTrimWave').addEventListener('click', (e) => {
+      const cv = e.currentTarget;
+      const rect = cv.getBoundingClientRect();
+      const peaks = peaksData.peaks || [];
+      const pps = peaksData.peaksPerSec || 60;
+      const dur = peaks.length ? peaks.length / pps : ((data?.totalBeats || 64) * 60 / (data?.bpm || 120));
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const sec = ratio * dur;
+      player.currentTime = sec;
+      if (player.paused) player.play().catch(() => {});
+      document.getElementById('pmTrimPlayBtn').textContent = '⏹ 停止';
+    });
+    document.getElementById('pmTrimPlayBtn').addEventListener('click', () => {
+      const btn = document.getElementById('pmTrimPlayBtn');
+      if (pmTrimStopTimer) { clearTimeout(pmTrimStopTimer); pmTrimStopTimer = null; }
+      if (!player.paused) {
+        player.pause();
+        btn.textContent = '▶ 試聽';
+        return;
+      }
+      const sSec = parseTimeSec(document.getElementById('pmTrimStartIn').value) ?? 0;
+      const eSec = parseTimeSec(document.getElementById('pmTrimEndIn').value);
+      player.currentTime = sSec;
+      player.play().catch(() => {});
+      btn.textContent = '⏹ 停止';
+      if (eSec !== null && eSec > sSec) {
+        pmTrimStopTimer = setTimeout(() => {
+          player.pause();
+          btn.textContent = '▶ 試聽';
+          pmTrimStopTimer = null;
+        }, (eSec - sSec) * 1000);
+      }
+    });
+
     document.getElementById('projectBtn').addEventListener('click', () => {
       projectModal.style.display = 'flex';
       pmRefresh();
+      drawTrimWave();
+      if (!pmGpuTimer) {
+        pmGpuTimer = setInterval(() => {
+          if (projectModal.style.display === 'none') {
+            clearInterval(pmGpuTimer); pmGpuTimer = null; return;
+          }
+          if (!pmTimer) pmRefresh();
+        }, 2500);
+      }
     });
     document.getElementById('pmCloseBtn').addEventListener('click', () => {
       projectModal.style.display = 'none';
+      if (pmGpuTimer) { clearInterval(pmGpuTimer); pmGpuTimer = null; }
+      if (pmTrimStopTimer) { clearTimeout(pmTrimStopTimer); pmTrimStopTimer = null; }
     });
     document.getElementById('pmCopyLogBtn').addEventListener('click', async () => {
       const txt = document.getElementById('pmLog').textContent || '';
@@ -2368,6 +2584,23 @@ HTML_PAGE = """<!DOCTYPE html>
     document.getElementById('pmFastBtn').addEventListener('click', () => pmRunStep('fast'));
     document.getElementById('pmSepBtn').addEventListener('click', () => pmRunStep('separate'));
     document.getElementById('pmVoiceBtn').addEventListener('click', () => pmRunStep('voice'));
+    document.getElementById('pmRestoreVoiceBtn').addEventListener('click', async () => {
+      const slug = pmSlug || document.getElementById('pmSongSel').value || '';
+      if (!slug) { showToast('請先選擇歌曲', true); return; }
+      const resp = await fetch('/api/project/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ step: 'restore_voice', slug }),
+      });
+      const res = await resp.json();
+      if (resp.ok && res.ok) {
+        showToast(`✓ 已還原人聲備份：${res.restoredFrom}`);
+        projectModal.style.display = 'none';
+        location.reload();
+      } else {
+        showToast(res.error || '找不到可還原的人聲備份', true);
+      }
+    });
     document.getElementById('pmSetupMlBtn').addEventListener('click', () => pmRunStep('setup_ml'));
     document.getElementById('pmCancelBtn').addEventListener('click', async () => {
       await fetch('/api/project/cancel', { method: 'POST' });
@@ -3100,6 +3333,7 @@ def refine_pianoroll_state(
     data: dict,
     *,
     bars_json: Path | None = None,
+    state_path: Path | None = None,
     target_layer: str | None = None,
     min_dur: float = 0.08,
     fold_octaves: bool = True,
@@ -3616,10 +3850,10 @@ def make_handler(state_path: Path | None, out_xml: Path | None):
                     self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
                     return
                 if step == "auto_all":
-                    # Recommended one-click pipeline: MuScriptor on full mix -> Analyze -> optional Demucs separation
+                    # One-click optimum pipeline: MuScriptor on full mix -> Analyze -> Demucs -> voice-only on vocals.wav
                     ok, msg = job_runner.start_background(
                         f"一鍵推薦流程：{slug}",
-                        [*pipe, "--step", "auto", "--with-separate"],
+                        [*pipe, "--step", "auto", "--with-separate", "--with-voice"],
                     )
                     self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
                     return
@@ -3634,6 +3868,20 @@ def make_handler(state_path: Path | None, out_xml: Path | None):
                 if step == "separate":
                     ok, msg = job_runner.start_background(f"分離人聲：{slug}", [*pipe, "--step", "separate"])
                     self._json(200 if ok else 409, {"ok": ok, "error": None if ok else msg})
+                    return
+                if step == "restore_voice":
+                    roll_p = base / f"{slug}-pianoroll.json"
+                    candidates = [
+                        base / f"{slug}-pianoroll.json.voice.bak",
+                        base / f"{slug}-pianoroll.json.pre-vocals.bak",
+                        base / f"{slug}-pianoroll.json.bak",
+                    ]
+                    bak = next((c for c in candidates if c.exists()), None)
+                    if bak is None:
+                        self._json(404, {"error": f"找不到 {slug} 的人聲備份檔（.voice.bak / .pre-vocals.bak）"})
+                        return
+                    roll_p.write_bytes(bak.read_bytes())
+                    self._json(200, {"ok": True, "restoredFrom": bak.name})
                     return
                 if step == "voice":
                     ok, msg = job_runner.start_background(
@@ -3683,6 +3931,7 @@ def make_handler(state_path: Path | None, out_xml: Path | None):
                     refined, stats = refine_pianoroll_state(
                         cur_state,
                         bars_json=bars_json,
+                        state_path=sp,
                         target_layer=payload.get("layer"),
                         min_dur=float(payload.get("minDur", 0.08)),
                         fold_octaves=bool(payload.get("foldOctaves", True)),

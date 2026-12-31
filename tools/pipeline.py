@@ -258,47 +258,105 @@ def step_muscriptor(p: dict[str, Path]) -> None:
     print(f"✓ Saved MIDI skeleton (large/bfloat16): {p['midi']}")
 
 
+def _read_midi_notes_seconds(mid_path: Path) -> list[tuple[float, float, int]]:
+    """Extract (start_sec, end_sec, midi) using the MIDI file's own tempo map."""
+    import mido
+
+    mid = mido.MidiFile(str(mid_path))
+    tpb = mid.ticks_per_beat
+    # Collect sorted tempo changes across all tracks (in ticks)
+    tempo_events: list[tuple[int, int]] = [(0, 500000)]
+    for tr in mid.tracks:
+        tick = 0
+        for msg in tr:
+            tick += msg.time
+            if msg.type == "set_tempo":
+                tempo_events.append((tick, int(msg.tempo)))
+    tempo_events.sort(key=lambda x: x[0])
+
+    def _tick_to_sec(target_tick: int) -> float:
+        sec = 0.0
+        cur_tick = 0
+        cur_tempo = 500000
+        for ev_tick, ev_tempo in tempo_events:
+            if ev_tick >= target_tick:
+                break
+            if ev_tick > cur_tick:
+                sec += mido.tick2second(ev_tick - cur_tick, tpb, cur_tempo)
+                cur_tick = ev_tick
+            cur_tempo = ev_tempo
+        if target_tick > cur_tick:
+            sec += mido.tick2second(target_tick - cur_tick, tpb, cur_tempo)
+        return sec
+
+    out: list[tuple[float, float, int]] = []
+    for tr in mid.tracks:
+        tick = 0
+        active: dict[int, list[int]] = {}
+        for msg in tr:
+            tick += msg.time
+            if msg.type == "note_on" and msg.velocity > 0:
+                active.setdefault(msg.note, []).append(tick)
+            elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
+                if active.get(msg.note):
+                    st_tick = active[msg.note].pop(0)
+                    if tick > st_tick:
+                        s_sec = _tick_to_sec(st_tick)
+                        e_sec = _tick_to_sec(tick)
+                        if e_sec > s_sec:
+                            out.append((s_sec, e_sec, int(msg.note)))
+    return out
+
+
 def step_voice(p: dict[str, Path]) -> None:
-    """Run MuScriptor-large with `--instruments voice` on full mix for ~100% vocal recall,
-    and merge its skyline lead notes into `<slug>-pianoroll.json` (preserving chords/backing)."""
+    """Run MuScriptor-large with `--instruments voice`, preferring separated `vocals.wav`
+    when available (to avoid guitar/instrument bleed), and project absolute seconds onto
+    the main song's beat grid (0 drift even when vocals lack drums/bass)."""
     if not p["source_wav"].exists():
         raise SystemExit(f"Missing {p['source_wav']}. Run --step fetch first.")
+
+    # Prefer sample-exact Demucs vocals stem so guitars/backing don't masquerade as voice
+    input_wav = p["vocals_wav"] if p["vocals_wav"].exists() else p["source_wav"]
+    used_separated = input_wav == p["vocals_wav"]
+    print(f"  Using {'separated vocals.wav' if used_separated else 'full mix source.wav'}: {input_wav}")
+
+    # Lock MuScriptor's tempo grid to main song BPM when known
+    main_bpm: float | None = None
+    audio_offset_sec = 0.0
+    if p["pianoroll_json"].exists():
+        _st = json.loads(p["pianoroll_json"].read_text(encoding="utf-8"))
+        if _st.get("bpm"):
+            main_bpm = float(_st["bpm"])
+        if _st.get("audioOffsetSec") is not None:
+            audio_offset_sec = float(_st["audioOffsetSec"])
+    elif p["analysis_json"].exists():
+        _an = json.loads(p["analysis_json"].read_text(encoding="utf-8"))
+        if _an.get("bpm"):
+            main_bpm = float(_an["bpm"])
+
     musc = MUSCRIPTOR_BIN
-    run_in_nix([
-        musc, "transcribe", str(p["source_wav"]),
+    cmd = [
+        musc, "transcribe", str(input_wav),
         "--instruments", "voice",
         "--model", "large", "--dtype", "bfloat16",
         "--output", str(p["voice_midi"]),
-    ], needs_ml_libs=True)
+    ]
+    if main_bpm is not None and 30.0 <= main_bpm <= 260.0:
+        cmd.extend(["--bpm", f"{main_bpm:.2f}"])
+    run_in_nix(cmd, needs_ml_libs=True)
     print(f"✓ Saved voice-only MIDI (large/bfloat16): {p['voice_midi']}")
-    # Merge voice track into pianoroll.json if it exists
+
+    # Merge voice track into pianoroll.json using absolute-second projection onto main beat grid
     if p["pianoroll_json"].exists():
-        import mido
-        mid = mido.MidiFile(str(p["voice_midi"]))
-        tpb = mid.ticks_per_beat
         state = json.loads(p["pianoroll_json"].read_text(encoding="utf-8"))
-        bpm = float(state.get("bpm") or 120.0)
-        v_bpm = bpm
-        for tr in mid.tracks:
-            for msg in tr:
-                if msg.type == "set_tempo":
-                    v_bpm = round(mido.tempo2bpm(msg.tempo), 2)
-                    break
+        bpm = float(state.get("bpm") or main_bpm or 120.0)
+        spb = 60.0 / max(1.0, bpm)
+        offset_sec = float(state.get("audioOffsetSec") or audio_offset_sec or 0.0)
         raw_v: list[dict] = []
-        for tr in mid.tracks:
-            tick = 0
-            active: dict[int, list[int]] = {}
-            for msg in tr:
-                tick += msg.time
-                if msg.type == "note_on" and msg.velocity > 0:
-                    active.setdefault(msg.note, []).append(tick)
-                elif msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
-                    if active.get(msg.note):
-                        st = active[msg.note].pop(0)
-                        if tick > st:
-                            sb = (st / tpb) * (bpm / v_bpm)
-                            eb = (tick / tpb) * (bpm / v_bpm)
-                            raw_v.append({"startBeat": sb, "endBeat": eb, "midi": int(msg.note)})
+        for s_sec, e_sec, midi in _read_midi_notes_seconds(p["voice_midi"]):
+            sb = max(0.0, (s_sec - offset_sec) / spb)
+            eb = max(sb + 0.06, (e_sec - offset_sec) / spb)
+            raw_v.append({"startBeat": sb, "endBeat": eb, "midi": midi})
         raw_v.sort(key=lambda x: (x["startBeat"], -x["midi"]))
         groups: list[list[dict]] = []
         for n in raw_v:
@@ -311,12 +369,15 @@ def step_voice(p: dict[str, Path]) -> None:
         for grp in groups:
             grp.sort(key=lambda x: -x["midi"])
             top = grp[0]
+            # Snap voice note start/end onto 16th-note grid (0.25 beat) for clean editing & export
+            sb_q = max(0.0, round(top["startBeat"] * 4.0) / 4.0)
+            eb_q = max(sb_q + 0.25, round(top["endBeat"] * 4.0) / 4.0)
             sky_notes.append({
                 "id": next_id,
                 "layer": "voice",
                 "midi": top["midi"],
-                "startBeat": round(top["startBeat"], 3),
-                "endBeat": round(max(top["startBeat"] + 0.125, top["endBeat"]), 3),
+                "startBeat": sb_q,
+                "endBeat": eb_q,
                 "isLead": True,
                 "lyric": "",
             })
@@ -553,6 +614,7 @@ def main() -> int:
         choices=["auto", "fetch", "trim", "separate", "muscriptor", "voice", "fast", "analyze", "game"],
     )
     parser.add_argument("--with-separate", action="store_true", help="Include optional htdemucs_ft separation in --step auto")
+    parser.add_argument("--with-voice", action="store_true", help="Include MuScriptor-large --instruments voice (on vocals.wav) + Piano Roll build in --step auto")
     parser.add_argument("--url", help="YouTube URL for --step fetch")
     parser.add_argument("--audio", type=Path, help="Local audio file for --step fetch")
     parser.add_argument("--start", default="", help="Trim start timestamp (e.g. 00:30 or 30) for --step trim")
@@ -584,10 +646,19 @@ def main() -> int:
             print("=== [3/4] analysis.json already exists — skipping ===")
         if args.with_separate:
             if not p["vocals_wav"].exists():
-                print("=== [4/4] Separating vocals/accompaniment (htdemucs_ft) ===")
+                print("=== [4/5] Separating vocals/accompaniment (htdemucs_ft) ===")
                 step_separate(p)
             else:
-                print("=== [4/4] vocals.wav already exists — skipping ===")
+                print("=== [4/5] vocals.wav already exists — skipping ===")
+        if args.with_voice:
+            if not p["pianoroll_json"].exists() and p["midi"].exists():
+                print("=== [5a/5] Building initial Piano Roll state ===")
+                _build_pianoroll_state(p, 1, use_game=False)
+            if not p["voice_midi"].exists():
+                print("=== [5/5] Extracting vocal lead (MuScriptor-large --instruments voice on vocals.wav) ===")
+                step_voice(p)
+            else:
+                print("=== [5/5] voice.mid already exists — skipping ===")
         print("✓ Auto preparation complete! Ready for Piano Roll.")
     elif args.step == "fetch":
         step_fetch(p, args.url, args.audio)
